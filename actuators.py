@@ -176,16 +176,17 @@ def evaluate_actuator_dynamics(
             )
             if config.maximum_gimbal_angular_acceleration_rad_s2 == 0.0:
                 gimbal_acceleration = 0.0
-            elif velocity_toward_target > stopping_speed:
-                gimbal_acceleration = (
-                    -direction_to_target
-                    * config.maximum_gimbal_angular_acceleration_rad_s2
-                )
             elif config.gimbal_actuator_lag_s == 0.0:
-                gimbal_acceleration = (
-                    np.sign(requested_rate - gimbal_rate)
-                    * config.maximum_gimbal_angular_acceleration_rad_s2
-                )
+                if velocity_toward_target > stopping_speed:
+                    gimbal_acceleration = (
+                        -direction_to_target
+                        * config.maximum_gimbal_angular_acceleration_rad_s2
+                    )
+                else:
+                    gimbal_acceleration = (
+                        np.sign(requested_rate - gimbal_rate)
+                        * config.maximum_gimbal_angular_acceleration_rad_s2
+                    )
             else:
                 gimbal_acceleration = (
                     requested_rate - gimbal_rate

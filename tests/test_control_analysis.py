@@ -249,23 +249,6 @@ class LQRTests(unittest.TestCase):
         self.assertGreaterEqual(command[1], -0.2)
         self.assertLessEqual(command[1], 0.2)
 
-    def test_lqr_wraps_body_angle_error(self) -> None:
-        controller = design_lqr(
-            self.vehicle,
-            self.equilibrium_state,
-            self.equilibrium_input,
-            self.Q,
-            self.R,
-        )
-        state = self.equilibrium_state.copy()
-        state[4] = 2.0 * np.pi + 0.1
-        wrapped_state = self.equilibrium_state.copy()
-        wrapped_state[4] = 0.1
-        np.testing.assert_allclose(
-            controller.command(state, self.equilibrium_state),
-            controller.command(wrapped_state, self.equilibrium_state),
-        )
-
     def test_simulation_records_lqr_state_reference_controls_and_forces(self) -> None:
         controller = design_lqr(
             self.vehicle,

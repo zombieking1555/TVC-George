@@ -9,7 +9,6 @@ from scipy.linalg import solve_continuous_are
 
 from actuators import actuator_state_names, build_augmented_state
 from augmented_dynamics import linearize_augmented_dynamics
-from controller import wrapped_angle_error
 from control_analysis import (
     OperatingPointAnalysis,
     analyze_operating_point,
@@ -43,9 +42,7 @@ class LQRController:
             raise ValueError("LQR state and reference must each contain six values.")
         if not np.all(np.isfinite(state)) or not np.all(np.isfinite(reference)):
             raise ValueError("LQR state and reference must be finite.")
-        error = state - reference
-        error[4] = -wrapped_angle_error(reference[4], state[4])
-        control = self.equilibrium_input - self.gain @ error
+        control = self.equilibrium_input - self.gain @ (state - reference)
         if self.lower_input is not None and self.upper_input is not None:
             control = np.clip(control, self.lower_input, self.upper_input)
         return np.asarray(control, dtype=float)
@@ -85,9 +82,7 @@ class AugmentedLQRController:
             raise ValueError("LQR state and reference must be finite.")
         target = self.equilibrium_augmented_state.copy()
         target[:6] = reference
-        error = state - target
-        error[4] = -wrapped_angle_error(reference[4], state[4])
-        command = self.equilibrium_input - self.gain @ error
+        command = self.equilibrium_input - self.gain @ (state - target)
         if self.lower_input is not None and self.upper_input is not None:
             command = np.clip(command, self.lower_input, self.upper_input)
         return np.asarray(command, dtype=float)

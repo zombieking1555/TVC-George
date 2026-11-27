@@ -2,6 +2,7 @@
 
 import unittest
 import warnings
+from dataclasses import replace
 
 import numpy as np
 from numpy.typing import NDArray
@@ -234,6 +235,38 @@ class PhysicsTests(unittest.TestCase):
         )
         self.assertLessEqual(np.max(np.abs(sampled_rates)), 1.0 + 1e-7)
         self.assertGreater(result.control_input[-1, 1], 0.0)
+
+    def test_acceleration_limited_lqr_simulation_crosses_gimbal_rate_target(self) -> None:
+        vehicle = VehicleParameters()
+        config = SimulationConfig(
+            duration_s=0.2,
+            output_step_s=0.01,
+            initial_velocity_world_m_s=(0.5, 0.0),
+            initial_angle_rad=np.deg2rad(1.0),
+            thrust_magnitude_n=10.0,
+            maximum_thrust_n=20.0,
+            maximum_gimbal_angular_velocity_rad_s=np.deg2rad(150.0),
+            maximum_gimbal_angular_acceleration_rad_s2=np.deg2rad(720.0),
+            gimbal_actuator_lag_s=0.05,
+            thrust_response_lag_s=0.1,
+        )
+        equilibrium_state = np.zeros(6)
+        equilibrium_input = np.array([vehicle.mass_kg * config.gravity_m_s2, 0.0])
+        controller = design_augmented_lqr(
+            vehicle,
+            equilibrium_state,
+            [equilibrium_input[0], equilibrium_input[1], 0.0],
+            equilibrium_input,
+            np.diag([5.0, 10.0, 5.0, 10.0, 100.0, 10.0, 2.0, 20.0, 1.0]),
+            np.diag([2.0, 20.0]),
+            actuator_config=config,
+            input_limits=((0.0, 20.0), (-np.deg2rad(15.0), np.deg2rad(15.0))),
+        )
+
+        result = run_simulation(vehicle, replace(config, controller=controller))
+
+        self.assertAlmostEqual(result.time_s[-1], config.duration_s)
+        self.assertTrue(np.all(np.isfinite(result.state)))
 
     def test_gimbal_and_thrust_lags_delay_actuator_response(self) -> None:
         config = SimulationConfig(
