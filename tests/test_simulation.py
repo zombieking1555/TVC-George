@@ -1,0 +1,276 @@
+"""Focused tests for the Version 0.1 planar physics model."""
+
+import unittest
+import warnings
+
+import numpy as np
+from numpy.typing import NDArray
+
+from parameters import SimulationConfig, VehicleParameters
+from lqr import design_augmented_lqr
+from physics import (
+    state_derivative,
+    thrust_force_body,
+    thrust_torque_about_com_body,
+)
+from simulation import run_simulation
+
+
+class _ConstantCommandController:
+    equilibrium_state = np.zeros(6, dtype=float)
+    equilibrium_input = np.zeros(2, dtype=float)
+
+    def command(
+        self,
+        state: NDArray[np.float64],
+        reference_state: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
+        _ = state, reference_state
+        return np.array([10.0, np.pi / 2.0], dtype=float)
+
+
+class PhysicsTests(unittest.TestCase):
+    def test_vertical_thrust_cancels_gravity_at_hover_thrust(self) -> None:
+        vehicle = VehicleParameters()
+        config = SimulationConfig(thrust_magnitude_n=vehicle.mass_kg * 9.81)
+
+        derivative = state_derivative(
+            0.0, np.zeros(6), vehicle, config
+        )
+
+        np.testing.assert_allclose(derivative[2:4], [0.0, 0.0], atol=1e-12)
+        self.assertAlmostEqual(derivative[5], 0.0)
+
+    def test_gimbaled_thrust_generates_expected_moment(self) -> None:
+        vehicle = VehicleParameters(
+            center_of_mass_body_m=(0.1, 0.0),
+            propulsion_point_body_m=(0.0, -0.2),
+        )
+        force = thrust_force_body(10.0, np.deg2rad(30.0))
+
+        moment = thrust_torque_about_com_body(vehicle, force)
+
+        self.assertAlmostEqual(moment, 1.0 - np.sqrt(3.0) / 2.0)
+
+    def test_vertical_body_thrust_rotates_into_world_coordinates(self) -> None:
+        vehicle = VehicleParameters()
+        config = SimulationConfig(
+            initial_angle_rad=np.pi / 2,
+            thrust_magnitude_n=10.0,
+            gravity_m_s2=0.0,
+        )
+
+        state = np.array([0.0, 0.0, 0.0, 0.0, np.pi / 2, 0.0])
+        derivative = state_derivative(0.0, state, vehicle, config)
+
+        np.testing.assert_allclose(derivative[2:4], [-10.0, 0.0], atol=1e-12)
+
+    def test_zero_thrust_free_fall_matches_analytic_position(self) -> None:
+        config = SimulationConfig(
+            duration_s=2.0,
+            output_step_s=0.1,
+            initial_position_world_m=(1.0, 4.0),
+            initial_velocity_world_m_s=(2.0, 3.0),
+            thrust_magnitude_n=0.0,
+        )
+        result = run_simulation(VehicleParameters(), config)
+
+        expected_position = np.array(
+            [1.0 + 2.0 * 2.0, 4.0 + 3.0 * 2.0 - 0.5 * 9.81 * 2.0**2]
+        )
+        np.testing.assert_allclose(result.position_world_m[-1], expected_position)
+        self.assertEqual(result.state.shape, (21, 6))
+        self.assertAlmostEqual(result.time_s[-1], config.duration_s)
+
+    def test_gimbaled_example_changes_horizontal_trajectory(self) -> None:
+        vehicle = VehicleParameters()
+        base = SimulationConfig(duration_s=1.0, output_step_s=0.02)
+        straight = run_simulation(vehicle, base)
+        tilted = run_simulation(
+            vehicle, SimulationConfig(
+                duration_s=1.0, output_step_s=0.02,
+                gimbal_angle_rad=np.deg2rad(15.0),
+            )
+        )
+
+        self.assertNotAlmostEqual(
+            straight.position_world_m[-1, 0], tilted.position_world_m[-1, 0]
+        )
+
+    def test_fixed_input_simulation_records_constant_controls(self) -> None:
+        config = SimulationConfig(
+            duration_s=0.2,
+            output_step_s=0.1,
+            thrust_magnitude_n=8.0,
+            gimbal_angle_rad=np.deg2rad(5.0),
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.control_input is not None
+        self.assertEqual(result.control_input.shape, (3, 2))
+        np.testing.assert_allclose(result.control_input[:, 0], 8.0)
+        np.testing.assert_allclose(result.control_input[:, 1], np.deg2rad(5.0))
+        assert result.actuator_state is not None
+        self.assertEqual(result.actuator_state.shape, (3, 3))
+
+    def test_actuator_aware_controller_runs_through_public_simulation_api(self) -> None:
+        vehicle = VehicleParameters()
+        config = SimulationConfig(
+            duration_s=0.05,
+            output_step_s=0.01,
+            thrust_magnitude_n=9.81,
+            thrust_response_lag_s=0.2,
+            gimbal_actuator_lag_s=0.5,
+            maximum_gimbal_angular_velocity_rad_s=2.6,
+            maximum_gimbal_angular_acceleration_rad_s2=12.5,
+        )
+        equilibrium_state = np.zeros(6)
+        equilibrium_command = np.array([vehicle.mass_kg * 9.81, 0.0])
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            controller = design_augmented_lqr(
+                vehicle,
+                equilibrium_state,
+                [equilibrium_command[0], equilibrium_command[1], 0.0],
+                equilibrium_command,
+                np.eye(9),
+                np.eye(2),
+                config,
+            )
+        result = run_simulation(
+            vehicle,
+            SimulationConfig(
+                duration_s=config.duration_s,
+                output_step_s=config.output_step_s,
+                thrust_magnitude_n=config.thrust_magnitude_n,
+                thrust_response_lag_s=config.thrust_response_lag_s,
+                gimbal_actuator_lag_s=config.gimbal_actuator_lag_s,
+                maximum_gimbal_angular_velocity_rad_s=(
+                    config.maximum_gimbal_angular_velocity_rad_s
+                ),
+                maximum_gimbal_angular_acceleration_rad_s2=(
+                    config.maximum_gimbal_angular_acceleration_rad_s2
+                ),
+                controller=controller,
+            ),
+        )
+
+        self.assertEqual(result.state.shape, (6, 6))
+        assert result.actuator_state is not None
+        self.assertEqual(result.actuator_state.shape, (6, 3))
+        np.testing.assert_allclose(result.actuator_state[0], [9.81, 0.0, 0.0])
+
+    def test_thrust_commands_are_clamped_to_actuator_limits(self) -> None:
+        config = SimulationConfig(
+            duration_s=0.2,
+            output_step_s=0.1,
+            thrust_magnitude_n=20.0,
+            minimum_thrust_n=3.0,
+            maximum_thrust_n=8.0,
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.control_input is not None
+        np.testing.assert_allclose(result.control_input[:, 0], 8.0)
+
+        minimum_config = SimulationConfig(
+            duration_s=0.2,
+            output_step_s=0.1,
+            thrust_magnitude_n=1.0,
+            minimum_thrust_n=3.0,
+            maximum_thrust_n=8.0,
+        )
+        minimum_result = run_simulation(VehicleParameters(), minimum_config)
+
+        assert minimum_result.control_input is not None
+        np.testing.assert_allclose(minimum_result.control_input[:, 0], 3.0)
+
+    def test_gimbal_actuator_obeys_maximum_angular_velocity(self) -> None:
+        config = SimulationConfig(
+            duration_s=1.0,
+            output_step_s=0.1,
+            gimbal_angle_rad=np.deg2rad(45.0),
+            maximum_gimbal_angular_velocity_rad_s=np.deg2rad(10.0),
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.control_input is not None
+        angle_changes = np.abs(np.diff(result.control_input[:, 1]))
+        self.assertTrue(
+            np.all(
+                angle_changes
+                <= config.maximum_gimbal_angular_velocity_rad_s
+                * config.output_step_s
+                + 1e-8
+            )
+        )
+        self.assertAlmostEqual(result.control_input[-1, 1], np.deg2rad(10.0))
+
+    def test_gimbal_actuator_obeys_maximum_angular_acceleration(self) -> None:
+        config = SimulationConfig(
+            duration_s=1.0,
+            output_step_s=0.1,
+            gimbal_angle_rad=np.deg2rad(45.0),
+            maximum_gimbal_angular_velocity_rad_s=1.0,
+            maximum_gimbal_angular_acceleration_rad_s2=0.5,
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.control_input is not None
+        angle_changes = np.diff(result.control_input[:, 1])
+        sampled_rates = angle_changes / config.output_step_s
+        rate_changes = np.diff(sampled_rates)
+        self.assertTrue(
+            np.all(
+                np.abs(rate_changes)
+                <= config.maximum_gimbal_angular_acceleration_rad_s2
+                * config.output_step_s
+                + 1e-7
+            )
+        )
+        self.assertLessEqual(np.max(np.abs(sampled_rates)), 1.0 + 1e-7)
+        self.assertGreater(result.control_input[-1, 1], 0.0)
+
+    def test_gimbal_and_thrust_lags_delay_actuator_response(self) -> None:
+        config = SimulationConfig(
+            duration_s=0.2,
+            output_step_s=0.1,
+            thrust_magnitude_n=0.0,
+            maximum_thrust_n=10.0,
+            gimbal_actuator_lag_s=0.2,
+            thrust_response_lag_s=0.2,
+            controller=_ConstantCommandController(),
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.control_input is not None
+        assert result.control_command is not None
+        expected_fraction = 1.0 - np.exp(-1.0)
+        self.assertAlmostEqual(
+            result.control_input[-1, 0], 10.0 * expected_fraction, places=5
+        )
+        self.assertAlmostEqual(
+            result.control_input[-1, 1],
+            (np.pi / 2.0) * expected_fraction,
+            places=5,
+        )
+        np.testing.assert_allclose(result.control_command[-1], [10.0, np.pi / 2.0])
+
+    def test_actuator_configuration_rejects_invalid_limits_and_lags(self) -> None:
+        with self.assertRaisesRegex(ValueError, "maximum_thrust_n"):
+            SimulationConfig(minimum_thrust_n=5.0, maximum_thrust_n=4.0)
+        with self.assertRaisesRegex(ValueError, "gimbal_actuator_lag_s"):
+            SimulationConfig(gimbal_actuator_lag_s=-0.1)
+        with self.assertRaisesRegex(
+            ValueError, "maximum_gimbal_angular_acceleration_rad_s2"
+        ):
+            SimulationConfig(maximum_gimbal_angular_acceleration_rad_s2=-1.0)
+
+
+if __name__ == "__main__":
+    unittest.main()
