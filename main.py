@@ -32,10 +32,10 @@ GIMBAL_ACTUATOR_LAG_S = 0.05
 THRUST_RESPONSE_LAG_S = 0.1
 INITIAL_X_M = .2
 INITIAL_Z_M = -0.1
-INITIAL_VX_M_S = 0.0
+INITIAL_VX_M_S = 0.1
 INITIAL_VZ_M_S = -0.1
 INITIAL_BODY_ANGLE_DEG = -3.0
-INITIAL_ANGULAR_VELOCITY_DEG_S = 0.0
+INITIAL_ANGULAR_VELOCITY_DEG_S = 10.0
 
 
 def main() -> None:
@@ -98,7 +98,7 @@ def main() -> None:
         ),
         control_period_s=0.05,
         horizon_steps=16,
-        max_iterations=6,
+        max_iterations=3,
     )
     controller_config = replace(config, controller=controller)
     result = run_simulation(vehicle, controller_config)

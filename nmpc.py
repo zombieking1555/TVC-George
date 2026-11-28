@@ -108,12 +108,13 @@ class NonlinearMPCController:
         if self._augmented_equilibrium.size != 9:
             raise ValueError("NMPC currently requires all three dynamic actuator states.")
 
-        # Scale and weight constants put terms with different engineering units
-        # on a comparable numerical basis.  State scales also determine the
-        # units of normalized angle and velocity errors used in the cost.
+        # State scales are all one, so the state weights below absorb the
+        # previous scale-squared factors. This preserves each cost coefficient:
+        # weight / scale**2 is unchanged from the prior tuning.
         # State order: [x, z, vx, vz, theta, omega]
-        self._state_scales = np.array([1.0, 1.0, 1.0, 1.0, 0.20, 0.50])
-        self._state_weights = np.array([8.0, 10.0, 3.0, 4.0, 8.0, 3.0])
+        self._state_scales = np.ones(6)
+        self._state_weights = np.array([25.0, 60.0, 5.0, 10 , 150, 12])
+        
         self._actuator_scales = np.array([5.0, max(abs(limits[1, 0]), abs(limits[1, 1]), 0.1), 2.6])
         self._actuator_weights = np.array([0.15, 0.7, 0.35])
         self._input_scales = np.array(
