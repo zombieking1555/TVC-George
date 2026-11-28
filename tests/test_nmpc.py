@@ -7,6 +7,7 @@ from dataclasses import replace
 import numpy as np
 
 from nmpc import NonlinearMPCController
+from augmented_dynamics import evaluate_augmented_dynamics
 from parameters import SimulationConfig, VehicleParameters
 from references import ReferenceState, constant_reference
 from simulation import run_simulation
@@ -58,6 +59,39 @@ class NonlinearMPCTests(unittest.TestCase):
         self.assertEqual(output.shape, (2,))
         self.assertTrue(np.all(np.isfinite(output)))
         np.testing.assert_allclose(output, [9.81, 0.0], atol=1e-5)
+
+    def test_fast_prediction_matches_shared_augmented_rk4_model(self) -> None:
+        controller = self.make_controller()
+        state = np.array([0.31, -0.17, 0.12, -0.08, -0.06, 0.19,
+                          10.4, 0.07, -0.11])
+        command = np.array([11.2, -0.09])
+        h = controller.control_period_s
+        model = lambda value: evaluate_augmented_dynamics(
+            value, command, self.vehicle, self.config
+        )
+        k1 = model(state)
+        k2 = model(state + 0.5 * h * k1)
+        k3 = model(state + 0.5 * h * k2)
+        k4 = model(state + h * k3)
+        expected = state + h * (k1 + 2 * k2 + 2 * k3 + k4) / 6
+        np.testing.assert_allclose(controller._rk4_step(state, command), expected,
+                                   rtol=1e-12, atol=1e-12)
+
+    def test_vectorized_cost_matches_scalar_cost(self) -> None:
+        controller = self.make_controller()
+        state = np.array([0.31, -0.17, 0.12, -0.08, -0.06, 0.19,
+                          10.4, 0.07, -0.11])
+        reference = np.zeros(6)
+        sequences = np.tile(controller._warm_start[None, :, :], (3, 1, 1))
+        sequences[1, :, 0] += np.linspace(-0.3, 0.4, controller.horizon_steps)
+        sequences[1, :, 1] += np.linspace(0.01, -0.02, controller.horizon_steps)
+        sequences[2, :, 0] -= 0.2
+        sequences[2, :, 1] -= 0.015
+        batched = controller._cost_batch(sequences, state, reference)
+        scalar = np.array([
+            controller._cost(sequence, state, reference) for sequence in sequences
+        ])
+        np.testing.assert_allclose(batched, scalar, rtol=1e-12, atol=1e-10)
 
     def test_all_required_initial_states_run_with_enforced_command_bounds(self) -> None:
         initial_states = (

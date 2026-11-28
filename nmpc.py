@@ -100,6 +100,28 @@ class NonlinearMPCController:
         self.horizon_steps = int(horizon_steps)
         self.max_iterations = int(max_iterations)
         self._actuator_names = actuator_state_names(actuator_config)
+        # Cache scalar plant constants used by the prediction loop.  The
+        # optimizer evaluates this model thousands of times per simulation;
+        # constructing validation objects and temporary arrays at each RK4
+        # stage is needlessly expensive there.
+        self._mass = float(vehicle.mass_kg)
+        self._inertia = float(vehicle.moment_of_inertia_kg_m2)
+        self._gravity = float(actuator_config.gravity_m_s2)
+        self._rx, self._rz = vehicle.propulsion_offset_from_com_body_m
+        self._thrust_lag = float(actuator_config.thrust_response_lag_s)
+        self._gimbal_lag = float(actuator_config.gimbal_actuator_lag_s)
+        self._max_gimbal_rate = float(actuator_config.maximum_gimbal_angular_velocity_rad_s)
+        self._max_gimbal_accel = float(actuator_config.maximum_gimbal_angular_acceleration_rad_s2)
+        self._min_thrust = float(actuator_config.minimum_thrust_n)
+        self._max_thrust = float(actuator_config.maximum_thrust_n)
+        self._fast_prediction = (
+            self._thrust_lag > 0.0
+            and self._gimbal_lag > 0.0
+            and self._max_gimbal_rate > 0.0
+            and np.isfinite(self._max_gimbal_rate)
+            and self._max_gimbal_accel > 0.0
+            and np.isfinite(self._max_gimbal_accel)
+        )
         self._augmented_equilibrium = build_augmented_state(
             self.equilibrium_state,
             self.actuator_equilibrium_state,
@@ -166,13 +188,56 @@ class NonlinearMPCController:
         than assuming that the desired command equals the actual actuator state.
         """
         step = self.control_period_s
-        dynamics = lambda value: evaluate_augmented_dynamics(
-            value, command, self.vehicle_parameters, self.actuator_config
-        )
-        k1 = dynamics(state)
-        k2 = dynamics(state + 0.5 * step * k1)
-        k3 = dynamics(state + 0.5 * step * k2)
-        k4 = dynamics(state + step * k3)
+        if not self._fast_prediction:
+            dynamics = lambda value: evaluate_augmented_dynamics(
+                value, command, self.vehicle_parameters, self.actuator_config
+            )
+            k1 = dynamics(state)
+            k2 = dynamics(state + 0.5 * step * k1)
+            k3 = dynamics(state + 0.5 * step * k2)
+            k4 = dynamics(state + step * k3)
+            return state + step * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
+        # Inline the already-validated, fixed nine-state prediction model.
+        # This is algebraically the same augmented dynamics as
+        # evaluate_augmented_dynamics for the three actuator states required
+        # by NMPC, while avoiding repeated validation, dataclass, dictionary,
+        # and small-array allocation costs in every objective evaluation.
+        thrust_command = float(np.clip(command[0], self._min_thrust, self._max_thrust))
+        gimbal_command = float(command[1])
+
+        def derivative(value: NDArray[np.float64]) -> NDArray[np.float64]:
+            thrust_state = float(np.clip(value[6], self._min_thrust, self._max_thrust))
+            thrust_rate = (thrust_command - thrust_state) / self._thrust_lag
+            gimbal = float(value[7])
+            rate_state = float(value[8])
+            gimbal_error = gimbal_command - gimbal
+            requested = float(np.clip(gimbal_error / self._gimbal_lag,
+                                      -self._max_gimbal_rate, self._max_gimbal_rate))
+            gimbal_rate = float(np.clip(rate_state, -self._max_gimbal_rate,
+                                        self._max_gimbal_rate))
+            stopping = np.sqrt(2.0 * self._max_gimbal_accel * abs(gimbal_error))
+            if gimbal_rate * np.sign(gimbal_error) > stopping:
+                gimbal_accel = -np.sign(gimbal_error) * self._max_gimbal_accel
+            else:
+                gimbal_accel = np.clip((requested - gimbal_rate) / self._gimbal_lag,
+                                       -self._max_gimbal_accel, self._max_gimbal_accel)
+
+            theta = float(value[4])
+            # R(theta) [T sin(gamma), T cos(gamma)] simplifies to
+            # [T sin(gamma-theta), T cos(theta-gamma)].
+            thrust = thrust_state
+            delta = gimbal - theta
+            ax = thrust * np.sin(delta) / self._mass
+            az = thrust * np.cos(delta) / self._mass - self._gravity
+            torque = self._rx * thrust * np.cos(gimbal) - self._rz * thrust * np.sin(gimbal)
+            return np.array((value[2], value[3], ax, az, value[5],
+                             torque / self._inertia, thrust_rate, gimbal_rate,
+                             gimbal_accel), dtype=float)
+
+        k1 = derivative(state)
+        k2 = derivative(state + 0.5 * step * k1)
+        k3 = derivative(state + 0.5 * step * k2)
+        k4 = derivative(state + step * k3)
         return state + step * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
 
     def _cost(self, sequence: NDArray[np.float64], state: NDArray[np.float64], reference: NDArray[np.float64]) -> float:
@@ -216,6 +281,75 @@ class NonlinearMPCController:
         )
         return total
 
+    def _cost_batch(
+        self, sequences: NDArray[np.float64], state: NDArray[np.float64],
+        reference: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
+        """Evaluate a batch of horizon sequences with shared Python loops."""
+        batch_size = sequences.shape[0]
+        predicted = np.broadcast_to(state, (batch_size, state.size)).copy()
+        totals = np.zeros(batch_size)
+        prior = np.broadcast_to(self._previous_command, (batch_size, 2))
+
+        def rk4(states: NDArray[np.float64], commands: NDArray[np.float64]) -> NDArray[np.float64]:
+            step = self.control_period_s
+            thrust_command = np.clip(commands[:, 0], self._min_thrust, self._max_thrust)
+            gimbal_command = commands[:, 1]
+
+            def derivative(values: NDArray[np.float64]) -> NDArray[np.float64]:
+                thrust = np.clip(values[:, 6], self._min_thrust, self._max_thrust)
+                thrust_rate = (thrust_command - thrust) / self._thrust_lag
+                gimbal = values[:, 7]
+                error = gimbal_command - gimbal
+                requested = np.clip(error / self._gimbal_lag,
+                                    -self._max_gimbal_rate, self._max_gimbal_rate)
+                rate = np.clip(values[:, 8], -self._max_gimbal_rate,
+                               self._max_gimbal_rate)
+                stopping = np.sqrt(2.0 * self._max_gimbal_accel * np.abs(error))
+                accel = np.where(
+                    rate * np.sign(error) > stopping,
+                    -np.sign(error) * self._max_gimbal_accel,
+                    np.clip((requested - rate) / self._gimbal_lag,
+                            -self._max_gimbal_accel, self._max_gimbal_accel),
+                )
+                delta = gimbal - values[:, 4]
+                return np.column_stack((
+                    values[:, 2], values[:, 3],
+                    thrust * np.sin(delta) / self._mass,
+                    thrust * np.cos(delta) / self._mass - self._gravity,
+                    values[:, 5],
+                    (self._rx * thrust * np.cos(gimbal)
+                     - self._rz * thrust * np.sin(gimbal)) / self._inertia,
+                    thrust_rate, rate, accel,
+                ))
+
+            k1 = derivative(states)
+            k2 = derivative(states + 0.5 * step * k1)
+            k3 = derivative(states + 0.5 * step * k2)
+            k4 = derivative(states + step * k3)
+            return states + step * (k1 + 2.0 * k2 + 2.0 * k3 + k4) / 6.0
+
+        for step_index in range(self.horizon_steps):
+            command = sequences[:, step_index, :]
+            predicted = rk4(predicted, command)
+            error = predicted[:, :6] - reference
+            error[:, 4] = (predicted[:, 4] - reference[4] + np.pi) % (2.0 * np.pi) - np.pi
+            actuator_error = (predicted[:, 6:9] - self.actuator_equilibrium_state) / self._actuator_scales
+            input_error = (command - self.equilibrium_input) / self._input_scales
+            delta_error = (command - prior) / self._input_scales
+            totals += (np.sum(self._state_weights * (error / self._state_scales) ** 2, axis=1)
+                       + np.sum(self._actuator_weights * actuator_error ** 2, axis=1)
+                       + np.sum(self._input_weights * input_error ** 2, axis=1)
+                       + np.sum(self._delta_input_weights * delta_error ** 2, axis=1))
+            prior = command
+        terminal_error = predicted[:, :6] - reference
+        terminal_error[:, 4] = (predicted[:, 4] - reference[4] + np.pi) % (2.0 * np.pi) - np.pi
+        totals += 5.0 * np.sum(
+            self._state_weights * (terminal_error / self._state_scales) ** 2,
+            axis=1,
+        )
+        return totals
+
     def command(
         self,
         state: NDArray[np.float64],
@@ -247,14 +381,39 @@ class NonlinearMPCController:
         def objective(flat: NDArray[np.float64]) -> float:
             return self._cost(flat.reshape(self.horizon_steps, 2), state, reference)
 
-        # L-BFGS-B is a bounded, derivative-free-interface compatible optimizer:
-        # scipy numerically differentiates the nonlinear objective.  The explicit
-        # ftol, iteration, and line-search limits keep each feedback call bounded.
+        vectorized_gradient = self._fast_prediction
+        if vectorized_gradient:
+            coordinate_count = initial.size
+            candidate_inputs = np.repeat(initial[None, :], coordinate_count + 1, axis=0)
+            # Match L-BFGS-B's default absolute finite-difference step for
+            # forward differences; at an upper bound, step inward instead.
+            finite_difference_step = 1e-8
+            lower = np.tile(self.lower_input, self.horizon_steps)
+            upper = np.tile(self.upper_input, self.horizon_steps)
+
+            def objective_with_gradient(flat: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
+                candidate_inputs[:] = flat
+                directions = np.where(flat + finite_difference_step <= upper,
+                                      finite_difference_step, -finite_difference_step)
+                coordinates = np.arange(coordinate_count)
+                candidate_inputs[1 + coordinates, coordinates] += directions
+                costs = self._cost_batch(
+                    candidate_inputs.reshape(coordinate_count + 1, self.horizon_steps, 2),
+                    state, reference,
+                )
+                gradient = (costs[1:] - costs[0]) / directions
+                return float(costs[0]), gradient
+
+        # The fast model supplies all one-sided finite differences in a single
+        # batched objective call. Other actuator configurations retain SciPy's
+        # original numerical differentiation. Existing convergence and
+        # line-search limits remain unchanged.
         result = minimize(
-            objective,
+            objective_with_gradient if vectorized_gradient else objective,
             initial,
             method="L-BFGS-B",
             bounds=bounds,
+            jac=True if vectorized_gradient else None,
             options={"maxiter": self.max_iterations, "ftol": 2e-3, "maxls": 8},
         )
         self.optimization_calls += 1
