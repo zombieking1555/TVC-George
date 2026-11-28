@@ -193,12 +193,13 @@ def plot_trajectory(
 
 def _simulation_title(config: SimulationConfig) -> str:
     if config.controller is not None:
+        controller_name = getattr(config.controller, "display_name", "LQR")
         if config.reference_trajectory is not None:
-            return "LQR response — reference trajectory"
+            return f"{controller_name} response — reference trajectory"
         angle_degrees = float(
             np.rad2deg(config.controller.equilibrium_state[4])
         )
-        return f"LQR response — {angle_degrees:g}° operating attitude"
+        return f"{controller_name} response — {angle_degrees:g}° operating attitude"
     angle_degrees = float(np.rad2deg(config.gimbal_angle_rad))
     if np.isclose(angle_degrees, 0.0):
         return "Zero-gimbal response"

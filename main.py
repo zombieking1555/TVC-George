@@ -11,7 +11,7 @@ from analysis import (
     plot_trajectory,
 )
 from csv_export import save_simulation_csv
-from lqr import design_augmented_lqr
+from nmpc import NonlinearMPCController
 from parameters import SimulationConfig, VehicleParameters
 from playback import animate_simulation
 from references import ReferenceState, constant_reference
@@ -83,15 +83,12 @@ def main() -> None:
     actuator_equilibrium_state = np.array(
         [equilibrium_input[0], equilibrium_input[1], 0.0]
     )
-    lqr = design_augmented_lqr(
+    controller = NonlinearMPCController(
         vehicle,
+        config,
         equilibrium_state,
         actuator_equilibrium_state,
         equilibrium_input,
-        Q=np.diag([5.0, 10.0, 5.0, 10.0, 100.0, 10.0, 2.0, 20.0, 1.0]),
-        R=np.diag([2.0, 20.0]),
-        actuator_config=config,
-        gravity_m_s2=config.gravity_m_s2,
         input_limits=(
             (MINIMUM_THRUST_N, MAXIMUM_THRUST_N),
             (
@@ -99,11 +96,14 @@ def main() -> None:
                 np.deg2rad(GIMBAL_HARD_STOP_DEG),
             ),
         ),
+        control_period_s=0.05,
+        horizon_steps=16,
+        max_iterations=6,
     )
-    lqr_config = replace(config, controller=lqr)
-    lqr_result = run_simulation(vehicle, lqr_config)
+    controller_config = replace(config, controller=controller)
+    result = run_simulation(vehicle, controller_config)
     csv_path = save_simulation_csv(
-        lqr_result,
+        result,
         {
             "DESIRED_X_M": DESIRED_X_M,
             "DESIRED_Z_M": DESIRED_Z_M,
@@ -137,14 +137,20 @@ def main() -> None:
 
     print(f"Simulation data saved to: {csv_path}")
     print(
-        f"Final COM position with LQR (m): {lqr_result.position_world_m[-1]}"
+        f"Final COM position with NMPC (m): {result.position_world_m[-1]}"
     )
-    print(format_operating_point_report(lqr.analysis))
+    print(
+        "NMPC optimizer: "
+        f"{controller.optimization_successes}/{controller.optimization_calls} "
+        "updates converged; "
+        f"last status: {controller.last_optimization_message}"
+    )
+    print(format_operating_point_report(controller.analysis))
 
-    plot_results(lqr_result, config=lqr_config, show=False)
-    plot_trajectory(lqr_result, config=lqr_config, show=False)
-    plot_control_inputs(lqr_result, label="LQR controls", show=False)
-    animate_simulation(lqr_result, vehicle, lqr_config)
+    plot_results(result, config=controller_config, show=False)
+    plot_trajectory(result, config=controller_config, show=False)
+    plot_control_inputs(result, label="NMPC controls", show=False)
+    animate_simulation(result, vehicle, controller_config)
 
 
 if __name__ == "__main__":

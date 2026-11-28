@@ -140,7 +140,11 @@ def animate_simulation(
             return float(np.interp(time_s, result.time_s, result.control_input[:, 0]))
         return config.thrust_magnitude_n
 
-    controller_label = "LQR" if config.controller is not None else "Fixed input"
+    controller_label = (
+        getattr(config.controller, "display_name", "LQR")
+        if config.controller is not None
+        else "Fixed input"
+    )
 
     def frame_geometry(
         state: NDArray[np.float64],

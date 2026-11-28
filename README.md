@@ -1,11 +1,11 @@
 # Gimbaled Single-Propeller Drone: 2D Physics Model
 
-The project retains its Version 0.1 planar rigid-body model and adds
-experimental state-space analysis and model-based LQR control. Fixed-input
-simulation remains available, while the example and playback use LQR, which
-can vary thrust magnitude and gimbal angle. Simulated thrust and gimbal
-actuators enforce thrust bounds, a gimbal slew-rate limit, and configurable
-first-order response lags.
+The project retains its Version 0.1 planar rigid-body model and includes
+state-space analysis, actuator-aware LQR, and nonlinear model-predictive
+control (NMPC). Fixed-input simulation remains available. The example uses
+NMPC to command thrust magnitude and gimbal angle while predicting nonlinear
+vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
+gimbal slew-rate and acceleration limits, and configurable response lags.
 
 ## Setup and run
 
@@ -18,9 +18,10 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-The program runs an LQR simulation, prints operating-point diagnostics, and
-opens state, trajectory, and control plots followed by 30-frame-per-second LQR
-playback. Each run also writes a timestamped CSV to `simulation_data/`. Its
+The program runs an NMPC simulation, prints operating-point diagnostics, and
+opens state, trajectory, and control plots followed by the existing
+30-frame-per-second playback. Each run also writes a timestamped CSV to
+`simulation_data/`. Its
 commented header lists the desired-state, initial-state, and actuator settings
 from `main.py`, followed by time and all six physical state fields sampled at
 30 Hz. Simulation-generated CSVs also append actual thrust, actual gimbal
@@ -32,7 +33,8 @@ python -m unittest discover -s tests -v
 
 ## Project structure
 
-- `main.py` configures and runs the LQR simulation and playback.
+- `main.py` configures and runs the NMPC simulation, plots, CSV export, and
+  playback.
 - `parameters.py` defines SI-unit vehicle properties, initial conditions, and
   simulation inputs.
 - `controller.py` defines angle wrapping and the state-feedback controller
@@ -49,6 +51,8 @@ python -m unittest discover -s tests -v
   without coupling them to a controller.
 - `lqr.py` designs continuous-time LQR state feedback around an explicitly
   supplied physical or actuator-aware equilibrium.
+- `nmpc.py` performs bounded nonlinear finite-horizon feedback using the
+  shared augmented vehicle and actuator model.
 - `simulation.py` integrates fixed-input or state-feedback runs and
   records state/reference/control/force histories.
 - `analysis.py` plots actual/reference states, control histories, and
@@ -181,12 +185,27 @@ command.
 The actuator starts at the configured thrust value (clamped to its limits) and
 at neutral gimbal angle; subsequent commands drive it from that initial state.
 
-The example's `main.py` creates the actuator-aware LQR design around upright hover
+## Nonlinear model-predictive control
+
+`nmpc.NonlinearMPCController` implements the existing controller command
+interface and predicts the full nine-state augmented plant. Each candidate
+sequence is simulated with RK4 using
+`augmented_dynamics.evaluate_augmented_dynamics`, so nonlinear thrust
+direction, propulsion torque, thrust lag, gimbal lag, and gimbal rate and
+acceleration limits are included in the prediction. Thrust and gimbal command
+bounds are enforced by the optimizer. The default replanning period is 0.05 s
+with a 16-step (0.8 s) horizon; each optimized first command is held until the
+next update. The prior sequence is shifted forward to warm-start the next
+optimization. NMPC is more computationally expensive than LQR and does not
+provide a global stability guarantee, so performance is evaluated from the
+actual nonlinear simulation history.
+
+The example's `main.py` creates NMPC around upright hover
 `x_eq=[0,0,0,0,0,0]`, actual actuator equilibrium `[m*g,0,0]`, and command
-`u_eq=[m*g,0]`. Edit its Q/R matrices, input limits, desired state, and initial
-state to explore responses. Call
-`run_simulation(vehicle, config)` with `config.controller=lqr` for LQR, or
-without a controller for fixed inputs.
+`u_eq=[m*g,0]`. Edit its input limits, desired state, and initial state to
+explore responses. `lqr.design_augmented_lqr` remains available for LQR
+comparisons. `run_simulation(vehicle, config)` also supports fixed-input runs
+without a controller.
 Simulation results include actual/reference states, wrapped state error,
 `[T,alpha]` inputs, deviation from the nominal equilibrium input (the LQR
 design input or upright hover `[m*g,0]` for other runs), net force, net torque,
@@ -214,20 +233,20 @@ counter-clockwise rotation, set the six values to `(2, 5, 1, -0.5, 10, 2)`
 respectively. These are initial conditions, not target values. Change
 the `DESIRED_*` values to configure the six-component reference state in the
 same order and units. Since `main.py` wraps this in a constant reference, it is
-the target throughout the run, not a terminal-only constraint. The LQR
-calculates thrust magnitude and gimbal angle from the difference between the
-current state and this reference, around its configured hover equilibrium.
+the target throughout the run, not a terminal-only constraint. The configured
+controller calculates thrust magnitude and gimbal angle from the state and
+reference; NMPC plans those commands over its finite prediction horizon.
 
 `GIMBAL_HARD_STOP_DEG` sets a symmetric mechanical command limit: for example,
-`30.0` limits the LQR gimbal command to `-30°` through `+30°`. The value is
-converted to radians and applied as the gimbal input bounds in the LQR
-controller. `MINIMUM_THRUST_N` and `MAXIMUM_THRUST_N` bound thrust;
+`30.0` limits the gimbal command to `-30°` through `+30°`. The value is
+converted to radians and applied as the controller's gimbal input bounds.
+`MINIMUM_THRUST_N` and `MAXIMUM_THRUST_N` bound thrust;
 `MAXIMUM_GIMBAL_ANGULAR_VELOCITY_DEG_S` sets the gimbal's maximum slew rate;
 `MAXIMUM_GIMBAL_ANGULAR_ACCELERATION_DEG_S2` sets its maximum angular
 acceleration;
 `GIMBAL_ACTUATOR_LAG_S` and `THRUST_RESPONSE_LAG_S` configure the actuator
 response times. The angular rate is converted to radians per second for the
-simulation. LQR command limits and actuator dynamics are applied separately:
+simulation. Command limits and actuator dynamics are applied separately:
 commands clip at the hard stops, while actual gimbal motion and thrust respond
 over time.
 
@@ -252,8 +271,9 @@ are shown in the readout.
 - Gravity is uniform and points in world `-z`.
 - Fixed-input runs hold their actuator commands constant; actual thrust and
   gimbal angle follow those commands subject to configured limits and actuator
-  dynamics. LQR commands are subject to both controller input limits and the
-  simulated actuator response.
+  dynamics. LQR feedback is evaluated continuously by the ODE solver. NMPC
+  replans at its configured sample period and holds each optimized command
+  between updates.
 - LQR linearizes actuator dynamics locally around an unsaturated equilibrium.
   Thrust clipping, gimbal rate/acceleration clipping, and mechanical command
   limits remain nonlinear constraints outside the Riccati design. Their local
@@ -261,6 +281,10 @@ are shown in the readout.
   zero-lag gimbals with finite motion limits are rejected for local LQR design.
   An ill-conditioned controllability diagnostic is emitted as a runtime
   warning, and rank-deficient augmented models are rejected.
+- NMPC predicts with the same nonlinear actuator model and enforces command
+  bounds in its finite-horizon optimization. Its numerical optimizer can stop
+  at its iteration limit and its finite prediction horizon provides no global
+  stability proof; simulation metrics remain the measure of performance.
 - There is no drag, lift, wind, ground contact, collision, or other
   aerodynamic or environmental force.
 - The propulsion force is applied at a fixed point on the body. Propeller
