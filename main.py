@@ -30,11 +30,11 @@ MAXIMUM_GIMBAL_ANGULAR_VELOCITY_DEG_S = 150.0
 MAXIMUM_GIMBAL_ANGULAR_ACCELERATION_DEG_S2 = 720.0
 GIMBAL_ACTUATOR_LAG_S = 0.05
 THRUST_RESPONSE_LAG_S = 0.1
-INITIAL_X_M = 1.0
-INITIAL_Z_M = 0.0
+INITIAL_X_M = .2
+INITIAL_Z_M = -0.1
 INITIAL_VX_M_S = 0.0
-INITIAL_VZ_M_S = 1.0
-INITIAL_BODY_ANGLE_DEG = -2.0
+INITIAL_VZ_M_S = -0.1
+INITIAL_BODY_ANGLE_DEG = -3.0
 INITIAL_ANGULAR_VELOCITY_DEG_S = 0.0
 
 
@@ -54,7 +54,7 @@ def main() -> None:
         omega_rad_s=np.deg2rad(DESIRED_ANGULAR_VELOCITY_DEG_S),
     )
     config = SimulationConfig(
-        duration_s=10.0,
+        duration_s=20.0,
         output_step_s=0.01,
         initial_position_world_m=(INITIAL_X_M, INITIAL_Z_M),
         initial_velocity_world_m_s=(INITIAL_VX_M_S, INITIAL_VZ_M_S),
