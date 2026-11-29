@@ -22,6 +22,7 @@ class DynamicsEvaluation3D:
     thrust_body_n: NDArray[np.float64]
     thrust_world_n: NDArray[np.float64]
     net_force_world_n: NDArray[np.float64]
+    specific_force_body_m_s2: NDArray[np.float64]
     net_torque_body_nm: NDArray[np.float64]
 
 
@@ -143,6 +144,9 @@ def evaluate_dynamics_3d(
     gravity_force = np.array([0.0, 0.0, -vehicle.mass_kg * gravity_m_s2])
     net_force_world = thrust_world + gravity_force + external_force
     acceleration_world = net_force_world / vehicle.mass_kg
+    specific_force_body = rotation_body_to_world.T @ (
+        acceleration_world - np.array([0.0, 0.0, -gravity_m_s2])
+    )
 
     torque_body = (
         thrust_torque_about_com_body_3d(vehicle, thrust_body)
@@ -169,5 +173,6 @@ def evaluate_dynamics_3d(
         thrust_body_n=thrust_body,
         thrust_world_n=thrust_world,
         net_force_world_n=net_force_world,
+        specific_force_body_m_s2=specific_force_body,
         net_torque_body_nm=torque_body,
     )

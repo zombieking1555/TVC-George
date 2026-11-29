@@ -10,8 +10,9 @@ gimbal slew-rate and acceleration limits, and configurable response lags.
 The original planar API remains available. A Stage 1 3D physics API is also
 available in `physics_3d.py` and `simulation_3d.py`; it models a single
 two-axis-gimballed propeller and free-flight rigid-body motion. Sensor,
-controller, handoff, ground-contact, output, and visualization support remain
-planar until their later migration stages are completed.
+controller, handoff, ground-contact, output, and visualization integration
+remain planar until their later migration stages are completed. A standalone
+3D sensor suite is now available for measurement simulation.
 
 ## Setup and run
 
@@ -50,7 +51,8 @@ python -m unittest discover -s tests -v
   control analysis.
 - `sensors.py` generates independently configured, reproducible measurements
   for position, velocity, attitude, gyroscope, thrust, and gimbal encoder
-  channels.
+  channels, with `SensorSuite3D`/`SensorConfig3D` for 3D measurements and
+  accelerometer specific force.
 - `estimator.py` provides an optional extended Kalman filter over physical
   state, actuator state, and gyroscope bias.
 - `disturbances.py` supplies repeatable external-force and torque histories
@@ -169,6 +171,32 @@ requested; no independent yaw actuator is introduced. Yaw therefore has no
 direct restoring control in this Stage 1 model. `integrate_free_flight_3d`
 currently covers airborne fixed-command integration; it does not yet include
 3D ground contact or connect sensors/controllers to the 3D plant.
+
+## Stage 2 3D sensors
+
+`SensorConfig3D` and `SensorSuite3D` add independently configured 3-axis
+position, velocity, accelerometer, attitude, and gyroscope channels, plus
+thrust, two-axis gimbal, and two-axis gimbal-rate encoder channels. Each channel
+supports seeded noise, sample frequency, and latency; position, velocity,
+accelerometer, attitude, and gyro channels also support per-axis bias and
+random-walk drift. Gimbal angle encoders support per-axis quantization.
+
+Call `SensorSuite3D.measure(time_s, physical_state, actuator_state,
+specific_force_body_m_s2)` with the 13-state Stage 1 state and actuator order
+`[thrust, gimbal_1, gimbal_2, rate_1, rate_2]`. The physical state returned by
+the measurement contains sensor position and velocity, attitude as a normalized
+body-to-world quaternion, and body-frame gyro readings. Accelerometer values
+are returned separately as body-frame specific force (gravity excluded), so
+free fall reads zero in the ideal case. Attitude sensor noise, bias, and
+resolution are applied to Z-Y-X Euler measurement components before conversion
+back to a quaternion. `physical_sample_time_s` records the position, velocity,
+attitude, gyro, and accelerometer sample times; `actuator_sample_time_s` uses
+the actuator-state order. A fixed `random_seed` reproduces each independent
+channel's noise and drift sequences.
+
+`SensorConfig` and `SensorSuite` retain their existing planar dimensions and
+behavior. Stage 2 does not yet connect `SensorSuite3D` to simulation execution,
+the estimator, or a 3D controller; those integrations belong to later stages.
 
 ## References, operating points, and controllability
 

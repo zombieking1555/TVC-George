@@ -251,6 +251,218 @@ class SensorConfig:
 
 
 @dataclass(frozen=True)
+class SensorConfig3D:
+    """Independent 3D measurement-channel noise, bias, timing, and resolution."""
+
+    position_noise_std_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    position_bias_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    position_bias_drift_std_m_sqrt_s: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    position_resolution_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    position_update_frequency_hz: float = np.inf
+    position_latency_s: float = 0.0
+    velocity_noise_std_m_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    velocity_bias_m_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    velocity_bias_drift_std_m_s_sqrt_s: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    velocity_resolution_m_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    velocity_update_frequency_hz: float = np.inf
+    velocity_latency_s: float = 0.0
+    accelerometer_noise_std_m_s2: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    accelerometer_bias_m_s2: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    accelerometer_bias_drift_std_m_s2_sqrt_s: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    accelerometer_resolution_m_s2: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    accelerometer_update_frequency_hz: float = np.inf
+    accelerometer_latency_s: float = 0.0
+    attitude_noise_std_rad: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    attitude_bias_rad: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    attitude_bias_drift_std_rad_sqrt_s: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    attitude_resolution_rad: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    attitude_update_frequency_hz: float = np.inf
+    attitude_latency_s: float = 0.0
+    gyro_noise_std_rad_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    gyro_bias_rad_s: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    gyro_bias_drift_std_rad_s_sqrt_s: tuple[float, float, float] = (
+        0.0,
+        0.0,
+        0.0,
+    )
+    gyro_update_frequency_hz: float = np.inf
+    gyro_latency_s: float = 0.0
+    thrust_encoder_noise_std_n: float = 0.0
+    thrust_encoder_resolution_n: float = 0.0
+    thrust_encoder_update_frequency_hz: float = np.inf
+    thrust_encoder_latency_s: float = 0.0
+    gimbal_encoder_noise_std_rad: tuple[float, float] = (0.0, 0.0)
+    gimbal_encoder_resolution_rad: tuple[float, float] = (0.0, 0.0)
+    gimbal_encoder_update_frequency_hz: float = np.inf
+    gimbal_encoder_latency_s: float = 0.0
+    gimbal_rate_encoder_noise_std_rad_s: tuple[float, float] = (0.0, 0.0)
+    gimbal_rate_encoder_update_frequency_hz: float = np.inf
+    gimbal_rate_encoder_latency_s: float = 0.0
+    random_seed: int = 0
+
+    def __post_init__(self) -> None:
+        for name in (
+            "position_noise_std_m",
+            "position_bias_drift_std_m_sqrt_s",
+            "position_resolution_m",
+            "velocity_noise_std_m_s",
+            "velocity_bias_drift_std_m_s_sqrt_s",
+            "velocity_resolution_m_s",
+            "accelerometer_noise_std_m_s2",
+            "accelerometer_bias_drift_std_m_s2_sqrt_s",
+            "accelerometer_resolution_m_s2",
+            "attitude_noise_std_rad",
+            "attitude_bias_drift_std_rad_sqrt_s",
+            "attitude_resolution_rad",
+            "gyro_noise_std_rad_s",
+            "gyro_bias_drift_std_rad_s_sqrt_s",
+        ):
+            if np.any(_vector3(getattr(self, name), name) < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
+        for name in (
+            "position_bias_m",
+            "velocity_bias_m_s",
+            "accelerometer_bias_m_s2",
+            "attitude_bias_rad",
+            "gyro_bias_rad_s",
+        ):
+            _vector3(getattr(self, name), name)
+        for name in (
+            "gimbal_encoder_noise_std_rad",
+            "gimbal_encoder_resolution_rad",
+            "gimbal_rate_encoder_noise_std_rad_s",
+        ):
+            if np.any(_vector2(getattr(self, name), name) < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
+        for name, value in (
+            ("thrust_encoder_noise_std_n", self.thrust_encoder_noise_std_n),
+            ("thrust_encoder_resolution_n", self.thrust_encoder_resolution_n),
+        ):
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative.")
+        for name, value in (
+            ("position_update_frequency_hz", self.position_update_frequency_hz),
+            ("velocity_update_frequency_hz", self.velocity_update_frequency_hz),
+            (
+                "accelerometer_update_frequency_hz",
+                self.accelerometer_update_frequency_hz,
+            ),
+            ("attitude_update_frequency_hz", self.attitude_update_frequency_hz),
+            ("gyro_update_frequency_hz", self.gyro_update_frequency_hz),
+            (
+                "thrust_encoder_update_frequency_hz",
+                self.thrust_encoder_update_frequency_hz,
+            ),
+            (
+                "gimbal_encoder_update_frequency_hz",
+                self.gimbal_encoder_update_frequency_hz,
+            ),
+            (
+                "gimbal_rate_encoder_update_frequency_hz",
+                self.gimbal_rate_encoder_update_frequency_hz,
+            ),
+        ):
+            if np.isnan(value) or value <= 0.0:
+                raise ValueError(f"{name} must be positive.")
+        for name, value in (
+            ("position_latency_s", self.position_latency_s),
+            ("velocity_latency_s", self.velocity_latency_s),
+            ("accelerometer_latency_s", self.accelerometer_latency_s),
+            ("attitude_latency_s", self.attitude_latency_s),
+            ("gyro_latency_s", self.gyro_latency_s),
+            ("thrust_encoder_latency_s", self.thrust_encoder_latency_s),
+            ("gimbal_encoder_latency_s", self.gimbal_encoder_latency_s),
+            ("gimbal_rate_encoder_latency_s", self.gimbal_rate_encoder_latency_s),
+        ):
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative.")
+        if not isinstance(self.random_seed, int) or self.random_seed < 0:
+            raise ValueError("random_seed must be a non-negative integer.")
+
+    @property
+    def is_ideal(self) -> bool:
+        """Whether every 3D channel is immediate, unbiased, and noiseless."""
+        zero_fields = (
+            self.position_noise_std_m,
+            self.position_bias_m,
+            self.position_bias_drift_std_m_sqrt_s,
+            self.position_resolution_m,
+            self.velocity_noise_std_m_s,
+            self.velocity_bias_m_s,
+            self.velocity_bias_drift_std_m_s_sqrt_s,
+            self.velocity_resolution_m_s,
+            self.accelerometer_noise_std_m_s2,
+            self.accelerometer_bias_m_s2,
+            self.accelerometer_bias_drift_std_m_s2_sqrt_s,
+            self.accelerometer_resolution_m_s2,
+            self.attitude_noise_std_rad,
+            self.attitude_bias_rad,
+            self.attitude_bias_drift_std_rad_sqrt_s,
+            self.attitude_resolution_rad,
+            self.gyro_noise_std_rad_s,
+            self.gyro_bias_rad_s,
+            self.gyro_bias_drift_std_rad_s_sqrt_s,
+            self.gimbal_encoder_noise_std_rad,
+            self.gimbal_encoder_resolution_rad,
+            self.gimbal_rate_encoder_noise_std_rad_s,
+        )
+        scalar_zero_fields = (
+            self.thrust_encoder_noise_std_n,
+            self.thrust_encoder_resolution_n,
+        )
+        frequencies = (
+            self.position_update_frequency_hz,
+            self.velocity_update_frequency_hz,
+            self.accelerometer_update_frequency_hz,
+            self.attitude_update_frequency_hz,
+            self.gyro_update_frequency_hz,
+            self.thrust_encoder_update_frequency_hz,
+            self.gimbal_encoder_update_frequency_hz,
+            self.gimbal_rate_encoder_update_frequency_hz,
+        )
+        latencies = (
+            self.position_latency_s,
+            self.velocity_latency_s,
+            self.accelerometer_latency_s,
+            self.attitude_latency_s,
+            self.gyro_latency_s,
+            self.thrust_encoder_latency_s,
+            self.gimbal_encoder_latency_s,
+            self.gimbal_rate_encoder_latency_s,
+        )
+        return (
+            all(np.all(np.asarray(values) == 0.0) for values in zero_fields)
+            and all(value == 0.0 for value in scalar_zero_fields)
+            and all(np.isinf(value) for value in frequencies)
+            and all(value == 0.0 for value in latencies)
+        )
+
+
+@dataclass(frozen=True)
 class EstimatorConfig:
     """Discrete EKF tuning for [vehicle, actuators, gyro bias] state."""
 
