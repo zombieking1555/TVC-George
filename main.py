@@ -27,7 +27,7 @@ from simulation import LiveSimulation, SimulationResult, run_simulation
 
 GRAPH_END_TIME_S = 10.0
 
-DESIRED_X_M = 1.0
+DESIRED_X_M = 0.0
 DESIRED_Z_M = 1.0
 DESIRED_VX_M_S = 0.0
 DESIRED_VZ_M_S = 0.0

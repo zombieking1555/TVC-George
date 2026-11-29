@@ -7,6 +7,12 @@ NMPC to command thrust magnitude and gimbal angle while predicting nonlinear
 vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
 gimbal slew-rate and acceleration limits, and configurable response lags.
 
+The original planar API remains available. A Stage 1 3D physics API is also
+available in `physics_3d.py` and `simulation_3d.py`; it models a single
+two-axis-gimballed propeller and free-flight rigid-body motion. Sensor,
+controller, handoff, ground-contact, output, and visualization support remain
+planar until their later migration stages are completed.
+
 ## Setup and run
 
 Use Python 3.10 or newer. From this directory:
@@ -51,6 +57,12 @@ python -m unittest discover -s tests -v
   to the physical equations of motion.
 - `physics.py` evaluates the controller-independent nonlinear model
   `xdot=f(x,u)`, forces, and torque.
+- `attitude.py` provides scalar-first unit-quaternion operations for body-to-
+  world attitude propagation and Euler-angle display conversion.
+- `physics_3d.py` evaluates the 13-state six-degree-of-freedom model for one
+  thrust source and two nested gimbal axes.
+- `simulation_3d.py` integrates fixed-input 3D free-flight trajectories with
+  adaptive `solve_ivp` integration.
 - `references.py` defines static reference states and time-varying reference
   helpers.
 - `control_analysis.py` computes equilibria residuals, numerical linearization,
@@ -116,6 +128,47 @@ shared `actuators.evaluate_actuator_dynamics` implements thrust lag/clipping
 and gimbal lag, rate, and acceleration behavior. `SimulationResult.actuator_state`
 exposes the three actuator values consistently, including when a channel is
 configured as instantaneous.
+
+## Stage 1 3D rigid-body model
+
+The 3D extension uses right-handed body and world axes `(x,y,z)`, with world
+`+z` up and gravity along world `-z`. The quaternion is scalar-first
+`[w,x,y,z]` and rotates body-frame vectors into world coordinates. Body angular
+velocity is expressed in body axes. The 13-state order is
+`[position_world(3), velocity_world(3), quaternion_wxyz, angular_velocity_body(3)]`;
+the control order is exactly `[thrust, gimbal_1, gimbal_2]`.
+
+The gimbal is a nested pair of orthogonal axes with
+`R_gimbal = R_y(alpha) R_x(beta)`. Positive first-axis angle preserves the
+legacy convention by redirecting nominal body `+z` thrust toward body `+x`;
+positive second-axis angle redirects it toward body `-y`. Body orientation
+uses the standard right-handed Z-Y-X Euler convention for display, so the
+legacy 2D positive counter-clockwise angle in the `x-z` plane corresponds to
+negative right-handed pitch about body `+y`.
+
+The single thrust force is applied at the configured body-frame propeller
+point (the gimbal pivot/force origin), and its moment is calculated as
+`(propeller_point - center_of_mass) × thrust_body`. With the current default
+mount `(0,0,-0.20) m`, COM `(0,0,0)`, and upright thrust along `+z`, the force
+line passes through the COM and generates zero moment. Gimbaling produces
+moments only through the actual nonzero cross product; no extra control torque
+is invented. The 3D cuboid geometry is `(0.11,0.11,0.30) m`; the preserved
+propeller force point is 0.05 m below its lower face, representing the external
+gimbal/propeller assembly. The cuboid inertia estimate assumes its COM is at
+the body origin; an offset COM therefore requires an explicitly supplied
+inertia tensor.
+The 3D default inertia is the uniform-cuboid estimate
+`diag(0.0085083, 0.0085083, 0.0020167) kg·m²`; callers may supply any symmetric
+positive-definite 3×3 body inertia tensor.
+
+Rotational dynamics use
+`I*omega_dot = torque_body - omega_body × (I*omega_body)`. Quaternion
+kinematics use body angular velocity and normalize the quaternion for rotations
+and at integrated output samples. Propeller reaction torque is treated as exactly counteracted for now, as
+requested; no independent yaw actuator is introduced. Yaw therefore has no
+direct restoring control in this Stage 1 model. `integrate_free_flight_3d`
+currently covers airborne fixed-command integration; it does not yet include
+3D ground contact or connect sensors/controllers to the 3D plant.
 
 ## References, operating points, and controllability
 

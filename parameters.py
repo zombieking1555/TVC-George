@@ -9,12 +9,20 @@ from controller import StateFeedbackController
 from references import ReferenceTrajectory
 
 Vector2 = NDArray[np.float64]
+Vector3 = NDArray[np.float64]
 
 
 def _vector2(value: tuple[float, float], name: str) -> Vector2:
     vector = np.asarray(value, dtype=float)
     if vector.shape != (2,) or not np.all(np.isfinite(vector)):
         raise ValueError(f"{name} must contain two finite values.")
+    return vector
+
+
+def _vector3(value: tuple[float, float, float], name: str) -> Vector3:
+    vector = np.asarray(value, dtype=float)
+    if vector.shape != (3,) or not np.all(np.isfinite(vector)):
+        raise ValueError(f"{name} must contain three finite values.")
     return vector
 
 
@@ -58,6 +66,69 @@ class VehicleParameters:
             np.asarray(self.propulsion_point_body_m, dtype=float)
             - np.asarray(self.center_of_mass_body_m, dtype=float)
         )
+
+
+@dataclass(frozen=True)
+class VehicleParameters3D:
+    """3D rigid-body properties in right-handed body axes (x, y, z), metres."""
+
+    mass_kg: float = 1.0
+    body_dimensions_body_m: tuple[float, float, float] = (0.11, 0.11, 0.30)
+    center_of_mass_body_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
+    propulsion_point_body_m: tuple[float, float, float] = (0.0, 0.0, -0.20)
+    inertia_tensor_body_kg_m2: tuple[
+        tuple[float, float, float],
+        tuple[float, float, float],
+        tuple[float, float, float],
+    ] | None = None
+
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.mass_kg) or self.mass_kg <= 0.0:
+            raise ValueError("mass_kg must be finite and greater than zero.")
+        dimensions = _vector3(self.body_dimensions_body_m, "body_dimensions_body_m")
+        if np.any(dimensions <= 0.0):
+            raise ValueError("body_dimensions_body_m values must be greater than zero.")
+        center_of_mass = _vector3(
+            self.center_of_mass_body_m, "center_of_mass_body_m"
+        )
+        _vector3(self.propulsion_point_body_m, "propulsion_point_body_m")
+
+        inertia = self.inertia_tensor_body_kg_m2
+        if inertia is None:
+            if not np.allclose(center_of_mass, 0.0, atol=1e-12):
+                raise ValueError(
+                    "A supplied inertia tensor is required when the COM is offset "
+                    "from the uniform cuboid center."
+                )
+            x_m, y_m, z_m = dimensions
+            inertia_matrix = np.diag(
+                [
+                    self.mass_kg * (y_m**2 + z_m**2) / 12.0,
+                    self.mass_kg * (x_m**2 + z_m**2) / 12.0,
+                    self.mass_kg * (x_m**2 + y_m**2) / 12.0,
+                ]
+            )
+            object.__setattr__(
+                self,
+                "inertia_tensor_body_kg_m2",
+                tuple(tuple(float(value) for value in row) for row in inertia_matrix),
+            )
+        else:
+            inertia_matrix = np.asarray(inertia, dtype=float)
+            if inertia_matrix.shape != (3, 3) or not np.all(np.isfinite(inertia_matrix)):
+                raise ValueError("inertia_tensor_body_kg_m2 must be a finite 3x3 matrix.")
+            if not np.allclose(inertia_matrix, inertia_matrix.T, atol=1e-12):
+                raise ValueError("inertia_tensor_body_kg_m2 must be symmetric.")
+            if np.min(np.linalg.eigvalsh(inertia_matrix)) <= 0.0:
+                raise ValueError("inertia_tensor_body_kg_m2 must be positive definite.")
+            object.__setattr__(
+                self,
+                "inertia_tensor_body_kg_m2",
+                tuple(
+                    tuple(float(value) for value in row)
+                    for row in inertia_matrix
+                ),
+            )
 
 
 @dataclass(frozen=True)

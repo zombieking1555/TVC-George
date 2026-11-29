@@ -1,0 +1,104 @@
+"""Quaternion utilities for three-dimensional rigid-body attitude."""
+
+import numpy as np
+from numpy.typing import ArrayLike, NDArray
+
+Quaternion = NDArray[np.float64]
+
+
+def normalize_quaternion(quaternion: ArrayLike) -> Quaternion:
+    """Return a normalized scalar-first quaternion."""
+    value = np.asarray(quaternion, dtype=float)
+    if value.shape != (4,) or not np.all(np.isfinite(value)):
+        raise ValueError("quaternion must contain four finite values.")
+    magnitude = float(np.linalg.norm(value))
+    if magnitude <= 1e-15:
+        raise ValueError("quaternion magnitude must be greater than zero.")
+    return value / magnitude
+
+
+def quaternion_multiply(left: ArrayLike, right: ArrayLike) -> Quaternion:
+    """Return the Hamilton product of scalar-first quaternions."""
+    a = np.asarray(left, dtype=float)
+    b = np.asarray(right, dtype=float)
+    if a.shape != (4,) or b.shape != (4,):
+        raise ValueError("quaternion operands must each contain four values.")
+    if not np.all(np.isfinite(a)) or not np.all(np.isfinite(b)):
+        raise ValueError("quaternion operands must be finite.")
+    aw, ax, ay, az = a
+    bw, bx, by, bz = b
+    return np.array(
+        [
+            aw * bw - ax * bx - ay * by - az * bz,
+            aw * bx + ax * bw + ay * bz - az * by,
+            aw * by - ax * bz + ay * bw + az * bx,
+            aw * bz + ax * by - ay * bx + az * bw,
+        ],
+        dtype=float,
+    )
+
+
+def quaternion_from_euler(roll_rad: float, pitch_rad: float, yaw_rad: float) -> Quaternion:
+    """Build a body-to-world quaternion from intrinsic Z-Y-X Euler angles."""
+    angles = np.asarray([roll_rad, pitch_rad, yaw_rad], dtype=float)
+    if not np.all(np.isfinite(angles)):
+        raise ValueError("Euler angles must be finite.")
+    roll_half, pitch_half, yaw_half = angles / 2.0
+    roll = np.array([np.cos(roll_half), np.sin(roll_half), 0.0, 0.0])
+    pitch = np.array([np.cos(pitch_half), 0.0, np.sin(pitch_half), 0.0])
+    yaw = np.array([np.cos(yaw_half), 0.0, 0.0, np.sin(yaw_half)])
+    return normalize_quaternion(
+        quaternion_multiply(yaw, quaternion_multiply(pitch, roll))
+    )
+
+
+def quaternion_to_rotation_matrix(quaternion: ArrayLike) -> NDArray[np.float64]:
+    """Return the matrix that rotates body-frame vectors into world axes."""
+    w, x, y, z = normalize_quaternion(quaternion)
+    return np.array(
+        [
+            [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y - z * w),
+                2.0 * (x * z + y * w),
+            ],
+            [
+                2.0 * (x * y + z * w),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z - x * w),
+            ],
+            [
+                2.0 * (x * z - y * w),
+                2.0 * (y * z + x * w),
+                1.0 - 2.0 * (x * x + y * y),
+            ],
+        ],
+        dtype=float,
+    )
+
+
+def quaternion_to_euler(quaternion: ArrayLike) -> NDArray[np.float64]:
+    """Return display Euler angles [roll, pitch, yaw] in radians."""
+    w, x, y, z = normalize_quaternion(quaternion)
+    roll = np.arctan2(
+        2.0 * (w * x + y * z),
+        1.0 - 2.0 * (x * x + y * y),
+    )
+    pitch_sine = float(np.clip(2.0 * (w * y - z * x), -1.0, 1.0))
+    pitch = np.arcsin(pitch_sine)
+    yaw = np.arctan2(
+        2.0 * (w * z + x * y),
+        1.0 - 2.0 * (y * y + z * z),
+    )
+    return np.array([roll, pitch, yaw], dtype=float)
+
+
+def quaternion_derivative(
+    quaternion: ArrayLike, angular_velocity_body_rad_s: ArrayLike
+) -> Quaternion:
+    """Return qdot for body-to-world q and body-frame angular velocity."""
+    q = normalize_quaternion(quaternion)
+    omega = np.asarray(angular_velocity_body_rad_s, dtype=float)
+    if omega.shape != (3,) or not np.all(np.isfinite(omega)):
+        raise ValueError("angular_velocity_body_rad_s must contain three finite values.")
+    return 0.5 * quaternion_multiply(q, np.array([0.0, *omega], dtype=float))
