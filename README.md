@@ -9,9 +9,9 @@ gimbal slew-rate and acceleration limits, and configurable response lags.
 
 The original planar API remains available. The staged 3D extension now includes
 single-propeller rigid-body physics, standalone sensors, actuator-aware LQR, and
-nonlinear MPC prediction. The 3D sensor suite and controllers are not yet wired
-into the main simulation, handoff, output, or visualization paths; those
-integrations remain for later stages.
+nonlinear MPC prediction, plus a standalone NMPC-to-LQR handoff controller.
+The 3D sensor suite and controllers are not yet wired into the main simulation,
+output, or visualization paths; those integrations remain for later stages.
 
 ## Setup and run
 
@@ -77,6 +77,8 @@ python -m unittest discover -s tests -v
   states.
 - `nmpc_3d.py` predicts nonlinear 3D rigid-body and actuator dynamics over a
   bounded horizon with one thrust target and two gimbal targets.
+- `hybrid_controller_3d.py` qualifies a stable 3D hover region and performs a
+  bumpless transition from 3D NMPC to 3D LQR.
 - `references_3d.py` defines validated 13-state 3D references.
 - `nmpc.py` performs bounded nonlinear finite-horizon feedback using the
   shared augmented vehicle and actuator model.
@@ -235,7 +237,7 @@ coordinate to keep the fast actuator poles from dominating the numerical
 controllability matrix.
 The validated nonlinear small-perturbation case stabilizes position, roll,
 pitch, and their rates while preserving the initial yaw. This stage does not
-yet connect 3D LQR to `simulation_3d.py`, NMPC, or controller handoff.
+connect 3D LQR to `simulation_3d.py`; NMPC and handoff are standalone modules.
 
 ## Stage 4 3D NMPC
 
@@ -264,9 +266,41 @@ read plant ground truth. Optimization success, message, iteration/function
 evaluation counts, and objective are exposed on the controller. An already
 optimal equilibrium warm start is recognized without invoking the optimizer.
 
-Stage 4 is currently a standalone controller and prediction model. It is not
-connected to the existing planar `main.py`, `simulation.py`, or hybrid handoff;
-those integrations are intentionally deferred.
+Stage 4 is a standalone controller and prediction model; it is not connected
+to the existing planar `main.py` or `simulation.py`.
+
+## Stage 5 3D NMPC-to-LQR handoff
+
+`HybridNMPCController3D` wraps the 3D NMPC and LQR controllers without changing
+the planar hybrid controller. It checks that both controllers share the same
+vehicle, gravity, hover attitude/state, actuator model, and equilibrium
+command. The handoff qualifies each position and velocity axis independently,
+the quaternion attitude error, body angular rates, airborne clearance, thrust,
+both gimbal positions, and both gimbal rates for a configurable number of
+consecutive updates. A failed gate resets qualification.
+
+The update API accepts measured/estimated 13-state physical and three-state
+actuator inputs. Optional separate handoff observations allow independent
+qualification; diagnostics identify their source. When gimbal rates are not
+provided, they are estimated from the current actuator positions, the last
+NMPC target, and the configured first-order actuator model. If clearance is
+not supplied, the controller estimates it against the world z=0 ground plane
+using the oriented body bounds and the configured propulsion point.
+This estimate does not include a propeller swept-disc radius.
+
+After qualification, the first LQR update reproduces the last NMPC command
+exactly, then blends toward LQR over the configured number of updates. The
+hybrid controller is for static hover references: nonzero reference velocity
+or angular rate and a reference attitude different from the LQR equilibrium
+are rejected, since the current LQR does not track those quantities. Attitude
+qualification uses the controllable roll/pitch components of the quaternion
+error; yaw error is separately reported and constrained to a configurable
+operating envelope because the default single-propeller model cannot actively
+stabilize yaw. Yaw angular rate also remains gated to avoid handing control
+over during an ongoing spin.
+
+This handoff is standalone and is not yet wired into `main.py`,
+`simulation_3d.py`, sensor execution, output, or visualization.
 
 ## References, operating points, and controllability
 

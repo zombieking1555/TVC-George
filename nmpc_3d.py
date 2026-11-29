@@ -238,6 +238,11 @@ class NonlinearMPCController3D:
         self.last_optimization_function_evaluations = 0
         self.last_optimization_objective = float("nan")
 
+    @property
+    def previous_command(self) -> NDArray[np.float64]:
+        """Return the last issued target command for actuator-rate estimation."""
+        return self._previous_command.copy()
+
     def _dynamics(
         self, augmented_state: NDArray[np.float64], command: NDArray[np.float64]
     ) -> NDArray[np.float64]:

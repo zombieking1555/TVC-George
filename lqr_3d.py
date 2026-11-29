@@ -144,6 +144,7 @@ class LQRController3D:
     closed_loop_eigenvalues: NDArray[np.complex128]
     controllable_closed_loop_eigenvalues: NDArray[np.complex128]
     uncontrollable_eigenvalues: NDArray[np.complex128]
+    vehicle_parameters: VehicleParameters3D
 
     def command(
         self,
@@ -406,4 +407,5 @@ def design_lqr_3d(
         closed_loop_eigenvalues=closed_loop_eigenvalues,
         controllable_closed_loop_eigenvalues=controllable_closed_loop_eigenvalues,
         uncontrollable_eigenvalues=uncontrollable_eigenvalues,
+        vehicle_parameters=vehicle,
     )
