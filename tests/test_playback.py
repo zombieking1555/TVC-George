@@ -53,6 +53,13 @@ class PlaybackTests(unittest.TestCase):
         self.assertIn("World thrust:", readout.get_text())
         np.testing.assert_allclose(artists[1].get_xdata(), [1.0])
         np.testing.assert_allclose(artists[1].get_ydata(), [0.5])
+        ground_line = next(
+            line for line in figure.axes[0].lines
+            if line.get_label() == "Ground plane"
+        )
+        np.testing.assert_allclose(ground_line.get_ydata(), [0.0, 0.0])
+        self.assertLessEqual(figure.axes[0].get_ylim()[0], 0.0)
+        self.assertGreaterEqual(figure.axes[0].get_ylim()[1], 0.0)
         np.testing.assert_allclose(
             artists[2].get_xdata(),
             [1.0 + 1.2 / np.sqrt(2.0)],

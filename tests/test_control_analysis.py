@@ -258,11 +258,11 @@ class LQRTests(unittest.TestCase):
             self.R,
             input_limits=((0.0, 20.0), (-0.5, 0.5)),
         )
-        reference = ReferenceState(z_m=0.1)
+        reference = ReferenceState(z_m=0.25)
         config = SimulationConfig(
             duration_s=0.2,
             output_step_s=0.01,
-            initial_position_world_m=(0.0, 0.1),
+            initial_position_world_m=(0.0, 0.25),
             controller=controller,
             reference_trajectory=constant_reference(reference),
         )

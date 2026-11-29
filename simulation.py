@@ -1,5 +1,6 @@
 """Numerical integration, controller selection, and sampled simulation data."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -16,7 +17,13 @@ from control_analysis import OperatingPointAnalysis
 from lqr import AugmentedLQRController, LQRController
 from nmpc import NonlinearMPCController
 from parameters import SimulationConfig, VehicleParameters
-from physics import evaluate_dynamics
+from physics import (
+    apply_ground_reaction,
+    evaluate_dynamics,
+    ground_contact_geometry,
+    ground_force_contact_offset,
+    ground_reaction_force_n,
+)
 from references import ReferenceState, evaluate_reference
 
 
@@ -58,6 +65,18 @@ class SimulationResult:
     def control_inputs(self) -> NDArray[np.float64] | None:
         """Alias for the actual [thrust, gimbal] input history."""
         return self.control_input
+
+
+@dataclass(frozen=True)
+class _IntegrationEvent:
+    callback: Callable[[float, NDArray[np.float64]], float]
+    terminal: bool = True
+    direction: float = -1.0
+
+    def __call__(
+        self, time_s: float, augmented_state: NDArray[np.float64]
+    ) -> float:
+        return self.callback(time_s, augmented_state)
 
 
 def _default_reference(
@@ -107,6 +126,193 @@ def _control_at(
     return command
 
 
+def _integrate_with_ground_contact(
+    start_time_s: float,
+    end_time_s: float,
+    initial_augmented_state: NDArray[np.float64],
+    output_times: NDArray[np.float64],
+    free_derivative: Callable[
+        [float, NDArray[np.float64]], NDArray[np.float64]
+    ],
+    vehicle: VehicleParameters,
+    config: SimulationConfig,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Integrate airborne and constrained motion, applying inelastic contact."""
+    output_times = np.unique(np.append(output_times, end_time_s))
+    state = initial_augmented_state.copy()
+    clearance_m, contact_offset = ground_contact_geometry(state[:6], vehicle)
+    if clearance_m < 0.0:
+        state[1] -= clearance_m
+    clearance_m, contact_offset = ground_contact_geometry(state[:6], vehicle)
+    normal_velocity_m_s = state[3] + contact_offset[0] * state[5]
+    if clearance_m <= 1e-9 and normal_velocity_m_s < 0.0:
+        impulse_ns = -normal_velocity_m_s / (
+            1.0 / vehicle.mass_kg
+            + contact_offset[0] ** 2 / vehicle.moment_of_inertia_kg_m2
+        )
+        state[3] += impulse_ns / vehicle.mass_kg
+        state[5] += (
+            contact_offset[0]
+            * impulse_ns
+            / vehicle.moment_of_inertia_kg_m2
+        )
+
+    free_initial_derivative = free_derivative(start_time_s, state)
+    initial_reaction_n = ground_reaction_force_n(
+        state[:6], free_initial_derivative[:6], vehicle
+    )
+    grounded = (
+        clearance_m <= 1e-9
+        and abs(state[3] + contact_offset[0] * state[5]) <= 1e-8
+        and initial_reaction_n >= -1e-8
+    )
+    output = np.empty((output_times.size, state.size), dtype=float)
+    output_cursor = 0
+    current_time_s = start_time_s
+    transitions = 0
+
+    while current_time_s < end_time_s - 1e-12:
+        if grounded:
+            def interval_derivative(
+                time_s: float, augmented_state: NDArray[np.float64]
+            ) -> NDArray[np.float64]:
+                free = free_derivative(time_s, augmented_state)
+                reaction_n = ground_reaction_force_n(
+                    augmented_state[:6], free[:6], vehicle
+                )
+                constrained = apply_ground_reaction(
+                    free[:6], reaction_n, augmented_state[:6], vehicle
+                )
+                return np.concatenate((constrained, free[6:]))
+
+            def reaction_event(
+                time_s: float, augmented_state: NDArray[np.float64]
+            ) -> float:
+                free = free_derivative(time_s, augmented_state)
+                return (
+                    ground_reaction_force_n(
+                        augmented_state[:6], free[:6], vehicle
+                    )
+                    + 1e-8
+                )
+
+            contact_event = _IntegrationEvent(reaction_event)
+        else:
+            def interval_derivative(
+                time_s: float, augmented_state: NDArray[np.float64]
+            ) -> NDArray[np.float64]:
+                return free_derivative(time_s, augmented_state)
+
+            def clearance_event(
+                time_s: float, augmented_state: NDArray[np.float64]
+            ) -> float:
+                _ = time_s
+                clearance_m, contact_offset = ground_contact_geometry(
+                    augmented_state[:6], vehicle
+                )
+                normal_velocity_m_s = (
+                    augmented_state[3]
+                    + contact_offset[0] * augmented_state[5]
+                )
+                if (
+                    clearance_m <= 1e-10
+                    and normal_velocity_m_s >= -1e-10
+                ):
+                    return 1e-10
+                return clearance_m
+
+            contact_event = _IntegrationEvent(clearance_event)
+
+        pending_times = output_times[
+            (output_times > current_time_s + 1e-12)
+            & (output_times <= end_time_s + 1e-12)
+        ]
+        evaluation_times = np.unique(
+            np.append(pending_times, end_time_s)
+        )
+        solution = solve_ivp(
+            interval_derivative,
+            (current_time_s, end_time_s),
+            state,
+            t_eval=evaluation_times,
+            events=contact_event,
+            rtol=config.relative_tolerance,
+            atol=config.absolute_tolerance,
+        )
+        if not solution.success:
+            raise RuntimeError(f"Numerical integration failed: {solution.message}")
+        event_time_s = (
+            float(solution.t_events[0][0])
+            if solution.t_events[0].size
+            else None
+        )
+        if len(solution.t):
+            solution_states = np.asarray(solution.y, dtype=float)
+            for sample_time_s, sample_state in zip(
+                solution.t, solution_states.T
+            ):
+                if (
+                    event_time_s is not None
+                    and abs(sample_time_s - event_time_s) <= 1e-10
+                ):
+                    continue
+                if (
+                    output_cursor < output_times.size
+                    and abs(output_times[output_cursor] - sample_time_s) <= 1e-10
+                ):
+                    output[output_cursor] = sample_state
+                    output_cursor += 1
+
+        if solution.t_events[0].size == 0:
+            state = solution.y[:, -1].copy()
+            current_time_s = end_time_s
+            break
+
+        current_time_s = float(solution.t_events[0][0])
+        state = solution.y_events[0][0].copy()
+        if grounded:
+            grounded = False
+        else:
+            clearance_m, contact_offset = ground_contact_geometry(
+                state[:6], vehicle
+            )
+            state[1] -= clearance_m
+            normal_velocity_m_s = (
+                state[3] + contact_offset[0] * state[5]
+            )
+            if normal_velocity_m_s < 0.0:
+                impulse_ns = -normal_velocity_m_s / (
+                    1.0 / vehicle.mass_kg
+                    + contact_offset[0] ** 2
+                    / vehicle.moment_of_inertia_kg_m2
+                )
+                state[3] += impulse_ns / vehicle.mass_kg
+                state[5] += (
+                    contact_offset[0]
+                    * impulse_ns
+                    / vehicle.moment_of_inertia_kg_m2
+                )
+            free = free_derivative(current_time_s, state)
+            reaction_n = ground_reaction_force_n(
+                state[:6], free[:6], vehicle
+            )
+            grounded = reaction_n >= -1e-8
+
+        while (
+            output_cursor < output_times.size
+            and abs(output_times[output_cursor] - current_time_s) <= 1e-10
+        ):
+            output[output_cursor] = state
+            output_cursor += 1
+        transitions += 1
+        if transitions > 100:
+            raise RuntimeError("Too many ground-contact transitions in one interval.")
+
+    if output_cursor != output_times.size:
+        raise RuntimeError("Ground-contact integration returned incomplete samples.")
+    return output_times, output
+
+
 def run_simulation(
     vehicle: VehicleParameters, config: SimulationConfig
 ) -> SimulationResult:
@@ -154,6 +360,9 @@ def run_simulation(
         ],
         dtype=float,
     )
+    initial_clearance_m, _ = ground_contact_geometry(initial_state, vehicle)
+    if initial_clearance_m < 0.0:
+        initial_state[1] -= initial_clearance_m
     initial_actuators = np.array(
         [
             np.clip(
@@ -249,22 +458,19 @@ def run_simulation(
                 # Align floating-point-near control and output boundaries so
                 # solve_ivp never receives a t_eval value just past t_span.
                 end_time = float(interval_samples[-1])
-            interval_times = np.unique(np.append(interval_samples, end_time))
-            solution = solve_ivp(
-                held_derivative,
-                (current_time, end_time),
+            integrated_times, integrated_states = _integrate_with_ground_contact(
+                current_time,
+                end_time,
                 current_state,
-                t_eval=interval_times,
-                rtol=config.relative_tolerance,
-                atol=config.absolute_tolerance,
+                interval_samples,
+                held_derivative,
+                vehicle,
+                config,
             )
-            if not solution.success or solution.y.shape != (9, interval_times.size):
-                message = solution.message if not solution.success else "incomplete state history"
-                raise RuntimeError(f"NMPC interval integration failed: {message}")
-            current_state = solution.y[:, -1].copy()
-            for local_index, sample_time in enumerate(interval_samples):
-                _ = sample_time
-                augmented_history[sample_cursor] = solution.y[:, local_index]
+            current_state = integrated_states[-1].copy()
+            for sample_time in interval_samples:
+                state_index = int(np.searchsorted(integrated_times, sample_time))
+                augmented_history[sample_cursor] = integrated_states[state_index]
                 sampled_commands[sample_cursor] = held_command
                 sample_cursor += 1
             current_time = end_time
@@ -273,20 +479,19 @@ def run_simulation(
         solution_t = sample_times
         solution_y = augmented_history.T
     else:
-        solution = solve_ivp(
-            derivative,
-            (0.0, config.duration_s),
+        integrated_times, integrated_states = _integrate_with_ground_contact(
+            0.0,
+            config.duration_s,
             initial_augmented_state,
-            t_eval=sample_times,
-            rtol=config.relative_tolerance,
-            atol=config.absolute_tolerance,
+            sample_times[1:],
+            derivative,
+            vehicle,
+            config,
         )
-        if not solution.success:
-            raise RuntimeError(f"Numerical integration failed: {solution.message}")
-        if solution.y.shape != (9, sample_times.size):
-            raise RuntimeError("Numerical integration returned an incomplete state history.")
-        solution_t = solution.t
-        solution_y = solution.y
+        solution_t = np.concatenate(([0.0], integrated_times))
+        solution_y = np.column_stack(
+            (initial_augmented_state, integrated_states.T)
+        )
 
     states = solution_y[:6].T
     reference_states = np.vstack(
@@ -338,6 +543,25 @@ def run_simulation(
         evaluate_dynamics(state, control, vehicle, config.gravity_m_s2)
         for state, control in zip(states, controls)
     ]
+    net_forces = np.vstack(
+        [evaluation.net_force_world_n for evaluation in dynamics]
+    )
+    net_torques = np.array(
+        [evaluation.net_torque_nm for evaluation in dynamics], dtype=float
+    )
+    for index, (state, evaluation) in enumerate(zip(states, dynamics)):
+        clearance_m, contact_offset = ground_contact_geometry(state, vehicle)
+        normal_velocity_m_s = state[3] + contact_offset[0] * state[5]
+        if abs(clearance_m) <= 1e-7 and abs(normal_velocity_m_s) <= 1e-6:
+            reaction_n = ground_reaction_force_n(
+                state, evaluation.state_derivative, vehicle
+            )
+            if reaction_n > 0.0:
+                net_forces[index, 1] += reaction_n
+                force_offset = ground_force_contact_offset(
+                    state, evaluation.state_derivative, vehicle
+                )
+                net_torques[index] += force_offset[0] * reaction_n
 
     return SimulationResult(
         time_s=solution_t,
@@ -349,12 +573,8 @@ def run_simulation(
         control_deviation=deviations,
         thrust_magnitude_n=controls[:, 0].copy(),
         gimbal_command_rad=commands[:, 1].copy(),
-        net_force_world_n=np.vstack(
-            [evaluation.net_force_world_n for evaluation in dynamics]
-        ),
-        net_torque_nm=np.array(
-            [evaluation.net_torque_nm for evaluation in dynamics], dtype=float
-        ),
+        net_force_world_n=net_forces,
+        net_torque_nm=net_torques,
         diagnostics=diagnostics,
         actuator_state=solution_y[6:9].T.copy(),
     )

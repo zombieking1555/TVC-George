@@ -97,6 +97,135 @@ def thrust_torque_about_com_body(
     return float(rx * fz - rz * fx)
 
 
+def ground_contact_geometry(
+    state: StateVector, vehicle: VehicleParameters
+) -> tuple[float, NDArray[np.float64]]:
+    """Return body clearance above z=0 and the lowest point offset from the COM."""
+    angle_rad = float(state[4])
+    half_x_m, half_z_m = np.asarray(vehicle.body_dimensions_body_m) / 2.0
+    center_of_mass = np.asarray(vehicle.center_of_mass_body_m, dtype=float)
+    corners_from_com = np.array(
+        [
+            [-half_x_m, -half_z_m],
+            [half_x_m, -half_z_m],
+            [half_x_m, half_z_m],
+            [-half_x_m, half_z_m],
+        ],
+        dtype=float,
+    ) - center_of_mass
+    rotation = rotation_matrix_body_to_world(angle_rad)
+    corners_world = (rotation @ corners_from_com.T).T
+    lowest_z_m = float(np.min(corners_world[:, 1]))
+    lowest_corners = corners_world[
+        np.isclose(corners_world[:, 1], lowest_z_m, rtol=0.0, atol=1e-12)
+    ]
+    contact_offset_world_m = np.mean(lowest_corners, axis=0)
+    return float(state[1] + lowest_z_m), contact_offset_world_m
+
+
+def ground_force_contact_offset(
+    state: StateVector,
+    free_state_derivative: StateVector,
+    vehicle: VehicleParameters,
+) -> NDArray[np.float64]:
+    _, contact_offset_world_m = ground_contact_geometry(state, vehicle)
+    angle_rad = float(state[4])
+    half_x_m, half_z_m = np.asarray(vehicle.body_dimensions_body_m) / 2.0
+    center_of_mass = np.asarray(vehicle.center_of_mass_body_m, dtype=float)
+    corners_from_com = np.array(
+        [
+            [-half_x_m, -half_z_m],
+            [half_x_m, -half_z_m],
+            [half_x_m, half_z_m],
+            [-half_x_m, half_z_m],
+        ],
+        dtype=float,
+    ) - center_of_mass
+    corners_world = (
+        rotation_matrix_body_to_world(angle_rad) @ corners_from_com.T
+    ).T
+    lowest_z_m = np.min(corners_world[:, 1])
+    lowest_corners = corners_world[
+        np.isclose(corners_world[:, 1], lowest_z_m, rtol=0.0, atol=1e-12)
+    ]
+    if lowest_corners.shape[0] > 1:
+        normal_force_at_center_n = -vehicle.mass_kg * free_state_derivative[3]
+        if normal_force_at_center_n > 0.0:
+            required_x_m = (
+                -vehicle.moment_of_inertia_kg_m2
+                * free_state_derivative[5]
+                / normal_force_at_center_n
+            )
+            if (
+                np.min(lowest_corners[:, 0]) - 1e-12
+                <= required_x_m
+                <= np.max(lowest_corners[:, 0]) + 1e-12
+            ):
+                contact_offset_world_m[0] = required_x_m
+                return contact_offset_world_m
+        angular_acceleration = free_state_derivative[5]
+        if abs(angular_acceleration) > 1e-12:
+            corner = (
+                lowest_corners[np.argmin(lowest_corners[:, 0])]
+                if angular_acceleration > 0.0
+                else lowest_corners[np.argmax(lowest_corners[:, 0])]
+            )
+            corner_clearance_acceleration = (
+                free_state_derivative[3]
+                + corner[0] * angular_acceleration
+                - corner[1] * state[5] ** 2
+            )
+            corner_reaction_n = -corner_clearance_acceleration / (
+                1.0 / vehicle.mass_kg
+                + corner[0] ** 2 / vehicle.moment_of_inertia_kg_m2
+            )
+            if corner_reaction_n > 0.0:
+                contact_offset_world_m = corner.copy()
+    return contact_offset_world_m
+
+
+def ground_reaction_force_n(
+    state: StateVector,
+    free_state_derivative: StateVector,
+    vehicle: VehicleParameters,
+) -> float:
+    """Return the normal force required to hold the lowest body point at z=0."""
+    contact_offset_world_m = ground_force_contact_offset(
+        state, free_state_derivative, vehicle
+    )
+    contact_x_m, contact_z_m = contact_offset_world_m
+    free_clearance_acceleration = (
+        free_state_derivative[3]
+        + contact_x_m * free_state_derivative[5]
+        - contact_z_m * state[5] ** 2
+    )
+    effective_inverse_mass = (
+        1.0 / vehicle.mass_kg
+        + contact_x_m**2 / vehicle.moment_of_inertia_kg_m2
+    )
+    return float(-free_clearance_acceleration / effective_inverse_mass)
+
+
+def apply_ground_reaction(
+    state_derivative: StateVector,
+    normal_force_n: float,
+    state: StateVector,
+    vehicle: VehicleParameters,
+) -> StateVector:
+    """Add the contact force and its torque to a free-flight derivative."""
+    free_state_derivative = np.asarray(state_derivative, dtype=float)
+    contact_offset_world_m = ground_force_contact_offset(
+        state, free_state_derivative, vehicle
+    )
+    contact_x_m = float(contact_offset_world_m[0])
+    derivative = np.asarray(state_derivative, dtype=float).copy()
+    derivative[3] += normal_force_n / vehicle.mass_kg
+    derivative[5] += (
+        contact_x_m * normal_force_n / vehicle.moment_of_inertia_kg_m2
+    )
+    return derivative
+
+
 def state_derivative(
     _time_s: float,
     state: StateVector,

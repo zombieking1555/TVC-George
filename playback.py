@@ -73,6 +73,13 @@ def animate_simulation(
     axis.set_ylabel("World z (m)")
     axis.set_title(f"2D Playback — {_simulation_title(config)}")
     axis.grid(True, alpha=0.3)
+    axis.axhline(
+        0.0,
+        color="saddlebrown",
+        linewidth=2,
+        label="Ground plane",
+        zorder=0,
+    )
 
     body = Polygon(
         np.zeros((4, 2)),
@@ -201,8 +208,8 @@ def animate_simulation(
             position_com_world_m[0] + half_width_m,
         )
         axis.set_ylim(
-            position_com_world_m[1] - half_height_m,
-            position_com_world_m[1] + half_height_m,
+            min(position_com_world_m[1] - half_height_m, -0.05),
+            max(position_com_world_m[1] + half_height_m, 0.05),
         )
         readout.set_text(
             f"Controller: {controller_label}\n"

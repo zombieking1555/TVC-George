@@ -10,6 +10,7 @@ from numpy.typing import NDArray
 from parameters import SimulationConfig, VehicleParameters
 from lqr import design_augmented_lqr
 from physics import (
+    ground_contact_geometry,
     state_derivative,
     thrust_force_body,
     thrust_torque_about_com_body,
@@ -70,18 +71,148 @@ class PhysicsTests(unittest.TestCase):
         config = SimulationConfig(
             duration_s=2.0,
             output_step_s=0.1,
-            initial_position_world_m=(1.0, 4.0),
+            initial_position_world_m=(1.0, 40.0),
             initial_velocity_world_m_s=(2.0, 3.0),
             thrust_magnitude_n=0.0,
         )
         result = run_simulation(VehicleParameters(), config)
 
         expected_position = np.array(
-            [1.0 + 2.0 * 2.0, 4.0 + 3.0 * 2.0 - 0.5 * 9.81 * 2.0**2]
+            [1.0 + 2.0 * 2.0, 40.0 + 3.0 * 2.0 - 0.5 * 9.81 * 2.0**2]
         )
         np.testing.assert_allclose(result.position_world_m[-1], expected_position)
         self.assertEqual(result.state.shape, (21, 6))
         self.assertAlmostEqual(result.time_s[-1], config.duration_s)
+        assert result.net_force_world_n is not None
+        self.assertAlmostEqual(result.net_force_world_n[-1, 1], -9.81)
+
+    def test_initial_vehicle_rests_on_ground_with_normal_force(self) -> None:
+        vehicle = VehicleParameters()
+        config = SimulationConfig(
+            duration_s=0.5,
+            output_step_s=0.05,
+            initial_position_world_m=(0.0, 0.0),
+            thrust_magnitude_n=0.0,
+        )
+
+        result = run_simulation(vehicle, config)
+
+        np.testing.assert_allclose(result.position_world_m[:, 1], 0.25, atol=1e-8)
+        np.testing.assert_allclose(result.velocity_world_m_s[:, 1], 0.0, atol=1e-8)
+        assert result.net_force_world_n is not None
+        np.testing.assert_allclose(result.net_force_world_n[:, 1], 0.0, atol=1e-8)
+
+    def test_insufficient_thrust_keeps_vehicle_grounded(self) -> None:
+        vehicle = VehicleParameters()
+        result = run_simulation(
+            vehicle,
+            SimulationConfig(
+                duration_s=0.5,
+                output_step_s=0.05,
+                thrust_magnitude_n=8.0,
+            ),
+        )
+
+        np.testing.assert_allclose(result.position_world_m[:, 1], 0.25, atol=1e-8)
+        np.testing.assert_allclose(result.velocity_world_m_s[:, 1], 0.0, atol=1e-8)
+
+    def test_sufficient_thrust_takes_off_from_ground(self) -> None:
+        result = run_simulation(
+            VehicleParameters(),
+            SimulationConfig(
+                duration_s=0.5,
+                output_step_s=0.05,
+                thrust_magnitude_n=12.0,
+            ),
+        )
+
+        self.assertAlmostEqual(result.position_world_m[0, 1], 0.25)
+        self.assertGreater(result.position_world_m[-1, 1], 0.25)
+        self.assertGreater(result.velocity_world_m_s[-1, 1], 0.0)
+
+    def test_descending_vehicle_lands_without_bouncing_or_penetrating(self) -> None:
+        vehicle = VehicleParameters()
+        result = run_simulation(
+            vehicle,
+            SimulationConfig(
+                duration_s=1.0,
+                output_step_s=0.02,
+                initial_position_world_m=(0.0, 1.0),
+                initial_velocity_world_m_s=(0.0, -2.0),
+                thrust_magnitude_n=0.0,
+            ),
+        )
+
+        self.assertGreaterEqual(np.min(result.position_world_m[:, 1]), 0.25 - 1e-8)
+        self.assertAlmostEqual(result.position_world_m[-1, 1], 0.25, places=7)
+        self.assertAlmostEqual(result.velocity_world_m_s[-1, 1], 0.0, places=7)
+
+    def test_repeated_takeoff_and_landing_remains_stable(self) -> None:
+        vehicle = VehicleParameters()
+        position = (0.0, 0.0)
+        velocity = (0.0, 0.0)
+        angle = 0.0
+        angular_velocity = 0.0
+
+        for _ in range(2):
+            takeoff = run_simulation(
+                vehicle,
+                SimulationConfig(
+                    duration_s=0.4,
+                    output_step_s=0.01,
+                    initial_position_world_m=position,
+                    initial_velocity_world_m_s=velocity,
+                    initial_angle_rad=angle,
+                    initial_angular_velocity_rad_s=angular_velocity,
+                    thrust_magnitude_n=12.0,
+                ),
+            )
+            self.assertGreater(takeoff.position_world_m[-1, 1], 0.25)
+            position = tuple(takeoff.position_world_m[-1])
+            velocity = tuple(takeoff.velocity_world_m_s[-1])
+            angle = float(takeoff.angle_rad[-1])
+            angular_velocity = float(takeoff.angular_velocity_rad_s[-1])
+
+            landing = run_simulation(
+                vehicle,
+                SimulationConfig(
+                    duration_s=1.0,
+                    output_step_s=0.01,
+                    initial_position_world_m=position,
+                    initial_velocity_world_m_s=velocity,
+                    initial_angle_rad=angle,
+                    initial_angular_velocity_rad_s=angular_velocity,
+                    thrust_magnitude_n=0.0,
+                ),
+            )
+            self.assertGreaterEqual(
+                np.min(landing.position_world_m[:, 1]), 0.25 - 1e-8
+            )
+            self.assertAlmostEqual(landing.position_world_m[-1, 1], 0.25, places=7)
+            self.assertAlmostEqual(landing.velocity_world_m_s[-1, 1], 0.0, places=7)
+            position = tuple(landing.position_world_m[-1])
+            velocity = tuple(landing.velocity_world_m_s[-1])
+            angle = float(landing.angle_rad[-1])
+            angular_velocity = float(landing.angular_velocity_rad_s[-1])
+
+    def test_ground_contact_uses_rotated_vehicle_geometry(self) -> None:
+        vehicle = VehicleParameters()
+        result = run_simulation(
+            vehicle,
+            SimulationConfig(
+                duration_s=0.1,
+                output_step_s=0.05,
+                initial_angle_rad=np.pi / 4.0,
+                thrust_magnitude_n=0.0,
+            ),
+        )
+
+        clearances_m = [
+            ground_contact_geometry(state, vehicle)[0]
+            for state in result.state
+        ]
+        self.assertAlmostEqual(clearances_m[0], 0.0, places=12)
+        self.assertGreaterEqual(min(clearances_m), -1e-8)
 
     def test_gimbaled_example_changes_horizontal_trajectory(self) -> None:
         vehicle = VehicleParameters()
