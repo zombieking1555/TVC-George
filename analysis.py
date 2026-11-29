@@ -3,10 +3,50 @@
 import numpy as np
 import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
+from matplotlib.patches import Patch
+from numpy.typing import NDArray
 
 from control_analysis import OperatingPointAnalysis
 from parameters import SimulationConfig
 from simulation import SimulationResult
+
+
+def _controller_periods(
+    result: SimulationResult,
+) -> list[tuple[int, int, str]]:
+    modes = result.controller_mode
+    if modes is None:
+        return []
+    if modes.shape != (result.time_s.size,):
+        raise ValueError("result.controller_mode must contain one mode per sample.")
+    boundaries = np.flatnonzero(modes[1:] != modes[:-1]) + 1
+    starts = np.concatenate(([0], boundaries))
+    stops = np.concatenate((boundaries - 1, [modes.size - 1]))
+    return [
+        (int(start), int(stop), str(modes[start]))
+        for start, stop in zip(starts, stops)
+    ]
+
+
+def _shade_controller_modes(
+    axes: NDArray[np.object_], result: SimulationResult
+) -> None:
+    colors = {"NMPC": "tab:blue", "LQR": "tab:orange"}
+    periods = _controller_periods(result)
+    seen_by_axis: list[set[str]] = [set() for _ in axes.flat]
+    for start, stop, mode in periods:
+        color = colors.get(mode, "gray")
+        for axis_index, axis in enumerate(axes.flat):
+            label = mode if mode not in seen_by_axis[axis_index] else "_nolegend_"
+            axis.axvspan(
+                result.time_s[start],
+                result.time_s[stop],
+                color=color,
+                alpha=0.12,
+                label=label,
+                zorder=0,
+            )
+            seen_by_axis[axis_index].add(mode)
 
 
 def plot_results(
@@ -28,7 +68,6 @@ def plot_results(
             result.time_s, result.reference_state[:, 1], "--", label="z reference"
         )
     axes[0, 0].set_ylabel("Position (m)")
-    axes[0, 0].legend()
 
     axes[0, 1].plot(
         result.time_s, result.velocity_world_m_s[:, 0], label="vx actual"
@@ -44,7 +83,6 @@ def plot_results(
             result.time_s, result.reference_state[:, 3], "--", label="vz reference"
         )
     axes[0, 1].set_ylabel("Velocity (m/s)")
-    axes[0, 1].legend()
 
     axes[1, 0].plot(result.time_s, np.rad2deg(result.angle_rad), label="actual")
     if result.reference_state is not None:
@@ -55,7 +93,6 @@ def plot_results(
             label="reference",
         )
     axes[1, 0].set_ylabel("Body angle (deg)")
-    axes[1, 0].legend()
     axes[1, 0].set_xlabel("Time (s)")
 
     axes[1, 1].plot(result.time_s, result.angular_velocity_rad_s, label="actual")
@@ -65,10 +102,18 @@ def plot_results(
         )
     axes[1, 1].set_ylabel("Angular velocity (rad/s)")
     axes[1, 1].set_xlabel("Time (s)")
-    axes[1, 1].legend()
 
+    _shade_controller_modes(axes.flatten(), result)
     for axis in axes.flat:
         axis.grid(True, alpha=0.3)
+        axis.legend()
+    if result.controller_mode is not None:
+        phase_legend = [
+            Patch(facecolor="tab:blue", alpha=0.12, label="NMPC period"),
+            Patch(facecolor="tab:orange", alpha=0.12, label="LQR period"),
+        ]
+        handles, labels = axes[0, 0].get_legend_handles_labels()
+        axes[0, 0].legend(handles + phase_legend, labels + ["NMPC period", "LQR period"])
     figure.tight_layout()
     if show:
         plt.show()
@@ -83,13 +128,19 @@ def plot_control_inputs(
         raise ValueError("Simulation result does not contain control input history.")
     figure, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
     figure.suptitle(label)
-    axes[0].plot(result.time_s, result.control_input[:, 0])
+    axes[0].plot(result.time_s, result.control_input[:, 0], label="Thrust")
     axes[0].set_ylabel("Thrust (N)")
-    axes[1].plot(result.time_s, np.rad2deg(result.control_input[:, 1]))
+    axes[1].plot(
+        result.time_s,
+        np.rad2deg(result.control_input[:, 1]),
+        label="Gimbal",
+    )
     axes[1].set_ylabel("Gimbal (deg)")
     axes[1].set_xlabel("Time (s)")
+    _shade_controller_modes(axes.flatten(), result)
     for axis in axes:
         axis.grid(True, alpha=0.3)
+        axis.legend()
     figure.tight_layout()
     if show:
         plt.show()
@@ -174,11 +225,24 @@ def plot_trajectory(
 ) -> Figure:
     """Plot the world-space trajectory for the configured gimbal angle."""
     figure, axis = plt.subplots(figsize=(7, 6))
-    axis.plot(
-        result.position_world_m[:, 0],
-        result.position_world_m[:, 1],
-        label=_simulation_title(config),
-    )
+    periods = _controller_periods(result)
+    if periods:
+        colors = {"NMPC": "tab:blue", "LQR": "tab:orange"}
+        seen: set[str] = set()
+        for start, stop, mode in periods:
+            axis.plot(
+                result.position_world_m[start : stop + 1, 0],
+                result.position_world_m[start : stop + 1, 1],
+                color=colors.get(mode, "gray"),
+                label=mode if mode not in seen else "_nolegend_",
+            )
+            seen.add(mode)
+    else:
+        axis.plot(
+            result.position_world_m[:, 0],
+            result.position_world_m[:, 1],
+            label=_simulation_title(config),
+        )
     axis.set_xlabel("World x (m)")
     axis.set_ylabel("World z (m)")
     axis.set_title(f"Trajectory — {_simulation_title(config)}")

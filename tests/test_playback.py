@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 from matplotlib import pyplot as plt
 
-from analysis import plot_results, plot_trajectory
+from analysis import plot_control_inputs, plot_results, plot_trajectory
 from lqr import design_lqr
 from parameters import SimulationConfig, VehicleParameters
 from playback import PLAYBACK_FPS, animate_simulation, frame_times
@@ -78,6 +78,60 @@ class PlaybackTests(unittest.TestCase):
         self.assertAlmostEqual(sum(z_limits) / 2.0, 0.5)
         self.assertIn("30° gimbal", figure.axes[0].get_title())
         plt.close(figure)
+
+    def test_hybrid_replay_shows_active_controller_and_target_altitude(self) -> None:
+        result = SimulationResult(
+            time_s=np.array([0.0, 0.5, 1.0]),
+            state=np.array(
+                [
+                    [0.0, 0.25, 0.0, 0.5, 0.0, 0.0],
+                    [0.0, 0.75, 0.0, 0.2, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+                ]
+            ),
+            reference_state=np.tile([0.0, 1.0, 0.0, 0.0, 0.0, 0.0], (3, 1)),
+            controller_mode=np.array(["NMPC", "NMPC", "LQR"]),
+        )
+
+        figure, animation = animate_simulation(
+            result, VehicleParameters(), SimulationConfig(duration_s=1.0), show=False
+        )
+        artists = animation._func(30)
+
+        self.assertIn("Controller: LQR hover", artists[-1].get_text())
+        self.assertIn("Target altitude: 1.000 m", artists[-1].get_text())
+        plt.close(figure)
+
+    def test_hybrid_graphs_distinguish_controller_periods(self) -> None:
+        controls = np.array([[10.0, 0.0], [10.0, 0.0], [9.81, 0.0]])
+        result = SimulationResult(
+            time_s=np.array([0.0, 0.5, 1.0]),
+            state=np.array(
+                [
+                    [0.0, 0.25, 0.0, 0.5, 0.0, 0.0],
+                    [0.0, 0.75, 0.0, 0.2, 0.0, 0.0],
+                    [0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+                ]
+            ),
+            reference_state=np.tile([0.0, 1.0, 0.0, 0.0, 0.0, 0.0], (3, 1)),
+            control_input=controls,
+            controller_mode=np.array(["NMPC", "NMPC", "LQR"]),
+        )
+        config = SimulationConfig(duration_s=1.0)
+
+        response = plot_results(result, config, show=False)
+        controls_figure = plot_control_inputs(result, show=False)
+        trajectory = plot_trajectory(result, config, show=False)
+
+        self.assertEqual(len(response.axes[0].patches), 2)
+        self.assertEqual(len(controls_figure.axes[0].patches), 2)
+        self.assertEqual(
+            [line.get_label() for line in trajectory.axes[0].lines],
+            ["NMPC", "LQR"],
+        )
+        plt.close(response)
+        plt.close(controls_figure)
+        plt.close(trajectory)
 
     def test_mass_and_propulsion_points_must_fit_inside_body(self) -> None:
         with self.assertRaisesRegex(ValueError, "center_of_mass_body_m"):

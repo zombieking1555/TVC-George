@@ -1,5 +1,9 @@
 """Real-time 2D visualization of the integrated planar vehicle state."""
 
+from collections.abc import Callable
+from itertools import count
+from time import perf_counter
+
 import numpy as np
 from matplotlib import pyplot as plt
 from matplotlib.animation import FuncAnimation
@@ -10,7 +14,7 @@ from numpy.typing import NDArray
 from analysis import _simulation_title
 from parameters import SimulationConfig, VehicleParameters
 from physics import rotation_matrix_body_to_world, thrust_force_body
-from simulation import SimulationResult
+from simulation import LiveSimulation, SimulationResult
 
 PLAYBACK_FPS = 30
 THRUST_ARROW_SCALE_M_PER_N = 0.05
@@ -51,8 +55,11 @@ def animate_simulation(
     vehicle: VehicleParameters,
     config: SimulationConfig,
     show: bool = True,
+    *,
+    live_simulation: LiveSimulation | None = None,
+    on_graphs_ready: Callable[[SimulationResult], None] | None = None,
 ) -> tuple[Figure, FuncAnimation]:
-    """Animate the vehicle at 30 frames per second in an object-centric view."""
+    """Animate a finite result or continue it with a real-time LQR worker."""
     times_s = frame_times(float(result.time_s[-1]))
     x_width_m, z_height_m = vehicle.body_dimensions_body_m
     if result.time_s.size < 2 or result.state.shape != (result.time_s.size, 6):
@@ -66,6 +73,10 @@ def animate_simulation(
         or not np.all(np.isfinite(result.control_input))
     ):
         raise ValueError("result.control_input must contain finite [thrust, gimbal] pairs.")
+    if result.controller_mode is not None and (
+        result.controller_mode.shape != (result.time_s.size,)
+    ):
+        raise ValueError("result.controller_mode must contain one mode per sample.")
 
     figure, axis = plt.subplots(figsize=(8, 7))
     axis.set_aspect("equal", adjustable="box")
@@ -147,6 +158,20 @@ def animate_simulation(
             return float(np.interp(time_s, result.time_s, result.control_input[:, 0]))
         return config.thrust_magnitude_n
 
+    def controller_at(time_s: float) -> str:
+        if result.controller_mode is None:
+            return controller_label
+        index = int(np.searchsorted(result.time_s, time_s, side="right") - 1)
+        mode = str(result.controller_mode[np.clip(index, 0, result.time_s.size - 1)])
+        return "LQR hover" if mode == "LQR" else "NMPC takeoff"
+
+    def target_altitude_at(time_s: float) -> float | None:
+        if result.reference_state is not None:
+            return float(np.interp(time_s, result.time_s, result.reference_state[:, 1]))
+        if config.controller is not None:
+            return float(config.controller.equilibrium_state[1])
+        return None
+
     controller_label = (
         getattr(config.controller, "display_name", "LQR")
         if config.controller is not None
@@ -181,15 +206,69 @@ def animate_simulation(
 
     half_width_m = max(VIEW_WIDTH_M / 2.0, x_width_m, z_height_m)
     half_height_m = max(VIEW_WIDTH_M / 2.0, x_width_m, z_height_m)
+    replay_started_s = perf_counter()
+    live_started = False
+    graphs_notified = False
+    live_error_shown = False
+    animation: FuncAnimation | None = None
 
     def update(frame_index: int) -> tuple:
-        time_s = float(times_s[frame_index])
-        state = state_at(time_s)
+        nonlocal live_started, graphs_notified, live_error_shown
+        live_error_message: str | None = None
+        if live_simulation is None:
+            time_s = float(times_s[frame_index])
+            state = state_at(time_s)
+            gimbal_angle_rad = gimbal_at(time_s)
+            thrust_magnitude_n = thrust_at(time_s)
+            controller_name = controller_at(time_s)
+            target_altitude_m = target_altitude_at(time_s)
+        else:
+            replay_elapsed_s = perf_counter() - replay_started_s
+            if not live_started and replay_elapsed_s < float(times_s[-1]):
+                time_s = max(0.0, replay_elapsed_s)
+                state = state_at(time_s)
+                gimbal_angle_rad = gimbal_at(time_s)
+                thrust_magnitude_n = thrust_at(time_s)
+                controller_name = controller_at(time_s)
+                target_altitude_m = target_altitude_at(time_s)
+            else:
+                if not live_started:
+                    live_simulation.start()
+                    live_started = True
+                sample = live_simulation.latest_sample
+                time_s = sample.time_s
+                state = sample.state
+                gimbal_angle_rad = float(sample.control_input[1])
+                thrust_magnitude_n = float(sample.control_input[0])
+                controller_name = (
+                    "LQR hover"
+                    if sample.controller_mode == "LQR"
+                    else "NMPC takeoff"
+                )
+                target_altitude_m = float(sample.reference_state[1])
+                if (
+                    not graphs_notified
+                    and live_simulation.graph_collection_complete
+                ):
+                    graph_result = live_simulation.graph_result
+                    if graph_result is not None and on_graphs_ready is not None:
+                        on_graphs_ready(graph_result)
+                    graphs_notified = True
+                error_message = live_simulation.error_message
+                if error_message is not None and not live_error_shown:
+                    live_error_message = error_message
+                    live_error_shown = True
+                    if animation is not None:
+                        animation.event_source.stop()
+
         position_com_world_m = state[0:2]
         angle_rad = float(state[4])
         rotation = rotation_matrix_body_to_world(angle_rad)
-        gimbal_angle_rad = gimbal_at(time_s)
-        thrust_magnitude_n = thrust_at(time_s)
+        target_altitude_text = (
+            f"{target_altitude_m:.3f} m"
+            if target_altitude_m is not None
+            else "n/a"
+        )
         thrust_body_n = thrust_force_body(
             thrust_magnitude_n, gimbal_angle_rad
         )
@@ -212,9 +291,10 @@ def animate_simulation(
             max(position_com_world_m[1] + half_height_m, 0.05),
         )
         readout.set_text(
-            f"Controller: {controller_label}\n"
+            f"Controller: {controller_name}\n"
             f"Time: {time_s:7.2f} s\n"
             f"x: {state[0]: .3f} m   z: {state[1]: .3f} m\n"
+            f"Target altitude: {target_altitude_text}\n"
             f"vx: {state[2]: .3f} m/s  vz: {state[3]: .3f} m/s\n"
             f"Body angle: {np.rad2deg(angle_rad): .2f} deg"
             f" ({angle_rad: .3f} rad)\n"
@@ -225,12 +305,23 @@ def animate_simulation(
             f"{thrust_world_n[1]:.2f}] N\n"
             f"Arrow scale: {THRUST_ARROW_SCALE_M_PER_N:.2f} m/N"
         )
+        if live_error_message is not None:
+            readout.set_color("darkred")
+            readout.set_text(
+                f"{readout.get_text()}\nSimulation error: {live_error_message}"
+            )
         return body, center_of_mass, propulsion_point, thrust_arrow, readout
 
+    def close_live_simulation(_event: object) -> None:
+        if live_simulation is not None:
+            live_simulation.stop()
+
+    if live_simulation is not None:
+        figure.canvas.mpl_connect("close_event", close_live_simulation)
     animation = FuncAnimation(
         figure,
         update,
-        frames=times_s.size,
+        frames=count() if live_simulation is not None else times_s.size,
         interval=1000.0 / PLAYBACK_FPS,
         repeat=False,
         blit=False,

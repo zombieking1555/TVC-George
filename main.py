@@ -1,8 +1,14 @@
-"""Run the LQR-controlled gimbaled single-propeller example."""
+"""Run a hybrid NMPC takeoff and LQR hover maneuver."""
 
+import ctypes
+import os
+import sys
 from dataclasses import replace
+from time import perf_counter, process_time
 
 import numpy as np
+from matplotlib import pyplot as plt
+from matplotlib.figure import Figure
 
 from analysis import (
     format_operating_point_report,
@@ -11,11 +17,15 @@ from analysis import (
     plot_trajectory,
 )
 from csv_export import save_simulation_csv
+from hybrid_controller import HybridNMPCController
+from lqr import design_augmented_lqr
 from nmpc import NonlinearMPCController
 from parameters import SimulationConfig, VehicleParameters
 from playback import animate_simulation
 from references import ReferenceState, constant_reference
-from simulation import run_simulation
+from simulation import LiveSimulation, SimulationResult, run_simulation
+
+GRAPH_END_TIME_S = 10.0
 
 DESIRED_X_M = 0.0
 DESIRED_Z_M = 1.0
@@ -38,7 +48,72 @@ INITIAL_BODY_ANGLE_DEG = 0.0
 INITIAL_ANGULAR_VELOCITY_DEG_S = 0.0
 
 
+def _handoff_succeeded(controller: HybridNMPCController) -> bool:
+    return bool(
+        controller.active_controller == "LQR"
+        and controller.handoff_time_s is not None
+        and controller.handoff_command_before is not None
+        and controller.handoff_command_after is not None
+    )
+
+
+def _create_graphs(
+    result: SimulationResult, config: SimulationConfig
+) -> tuple[Figure, Figure, Figure]:
+    return (
+        plot_results(result, config, show=False),
+        plot_trajectory(result, config, show=False),
+        plot_control_inputs(result, label="Hybrid NMPC + LQR controls", show=False),
+    )
+
+
+def _process_memory_usage_mb() -> tuple[str, float]:
+    if os.name == "nt":
+        from ctypes import wintypes
+
+        class ProcessMemoryCounters(ctypes.Structure):
+            _fields_ = [
+                ("cb", wintypes.DWORD),
+                ("PageFaultCount", wintypes.DWORD),
+                ("PeakWorkingSetSize", ctypes.c_size_t),
+                ("WorkingSetSize", ctypes.c_size_t),
+                ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                ("PagefileUsage", ctypes.c_size_t),
+                ("PeakPagefileUsage", ctypes.c_size_t),
+            ]
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        psapi = ctypes.WinDLL("psapi", use_last_error=True)
+        get_current_process = kernel32.GetCurrentProcess
+        get_current_process.restype = wintypes.HANDLE
+        get_process_memory_info = psapi.GetProcessMemoryInfo
+        get_process_memory_info.argtypes = (
+            wintypes.HANDLE,
+            ctypes.POINTER(ProcessMemoryCounters),
+            wintypes.DWORD,
+        )
+        get_process_memory_info.restype = wintypes.BOOL
+        counters = ProcessMemoryCounters()
+        counters.cb = ctypes.sizeof(counters)
+        if not get_process_memory_info(
+            get_current_process(), ctypes.byref(counters), counters.cb
+        ):
+            raise ctypes.WinError(ctypes.get_last_error())
+        return "working set", counters.WorkingSetSize / (1024.0**2)
+
+    import resource
+
+    peak_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    peak_rss_bytes = peak_rss if sys.platform == "darwin" else peak_rss * 1024
+    return "peak RSS", peak_rss_bytes / (1024.0**2)
+
+
 def main() -> None:
+    application_started_s = perf_counter()
+    application_cpu_started_s = process_time()
     vehicle = VehicleParameters(
         mass_kg=1.0,
         moment_of_inertia_kg_m2=0.025,
@@ -76,14 +151,14 @@ def main() -> None:
         reference_trajectory=constant_reference(reference),
     )
 
-    equilibrium_state = np.array([0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
+    equilibrium_state = reference.as_array()
     equilibrium_input = np.array(
         [vehicle.mass_kg * config.gravity_m_s2, 0.0]
     )
     actuator_equilibrium_state = np.array(
         [equilibrium_input[0], equilibrium_input[1], 0.0]
     )
-    controller = NonlinearMPCController(
+    nmpc_controller = NonlinearMPCController(
         vehicle,
         config,
         equilibrium_state,
@@ -100,8 +175,31 @@ def main() -> None:
         horizon_steps=16,
         max_iterations=6,
     )
+    lqr_controller = design_augmented_lqr(
+        vehicle,
+        equilibrium_state,
+        actuator_equilibrium_state,
+        equilibrium_input,
+        np.diag([5.0, 10.0, 5.0, 10.0, 100.0, 10.0, 2.0, 20.0, 1.0]),
+        np.diag([2.0, 20.0]),
+        actuator_config=config,
+        input_limits=(
+            (MINIMUM_THRUST_N, MAXIMUM_THRUST_N),
+            (
+                -np.deg2rad(GIMBAL_HARD_STOP_DEG),
+                np.deg2rad(GIMBAL_HARD_STOP_DEG),
+            ),
+        ),
+    )
+    controller = HybridNMPCController(
+        nmpc_controller,
+        lqr_controller,
+        lqr_control_period_s=config.output_step_s,
+    )
     controller_config = replace(config, controller=controller)
+    simulation_started_s = perf_counter()
     result = run_simulation(vehicle, controller_config)
+    simulation_elapsed_s = perf_counter() - simulation_started_s
     csv_path = save_simulation_csv(
         result,
         {
@@ -137,20 +235,153 @@ def main() -> None:
 
     print(f"Simulation data saved to: {csv_path}")
     print(
-        f"Final COM position with NMPC (m): {result.position_world_m[-1]}"
+        f"Final COM position with hybrid controller (m): "
+        f"{result.position_world_m[-1]}"
+    )
+    print(
+        f"Simulation wall time: {simulation_elapsed_s:.3f} s"
     )
     print(
         "NMPC optimizer: "
-        f"{controller.optimization_successes}/{controller.optimization_calls} "
+        f"{nmpc_controller.optimization_successes}/"
+        f"{nmpc_controller.optimization_calls} "
         "updates converged; "
-        f"last status: {controller.last_optimization_message}"
+        f"last status: {nmpc_controller.last_optimization_message}"
     )
-    print(format_operating_point_report(controller.analysis))
+    print(
+        f"NMPC compute: {controller.nmpc_computation_time_s:.3f} s total, "
+        f"{controller.nmpc_computation_time_s / max(len(controller.nmpc_update_times_s), 1):.4f} s/update"
+    )
+    print(
+        f"LQR compute: {controller.lqr_computation_time_s:.6f} s total, "
+        f"{controller.mean_lqr_update_time_s:.6f} s/update mean, "
+        f"{controller.maximum_lqr_update_time_s:.6f} s/update max "
+        f"({controller.lqr_update_count} updates)"
+    )
+    if (
+        controller.handoff_time_s is None
+        or controller.hover_region_entry_time_s is None
+        or controller.handoff_command_before is None
+        or controller.handoff_command_after is None
+    ):
+        print("Hover handoff: not reached; LQR did not take over.")
+    else:
+        handoff_index = int(
+            np.searchsorted(result.time_s, controller.handoff_time_s)
+        )
+        hover_history = result.state[handoff_index:]
+        hover_altitude_error = np.abs(
+            hover_history[:, 1] - equilibrium_state[1]
+        )
+        hover_velocity = np.linalg.norm(hover_history[:, 2:4], axis=1)
+        print(
+            f"Hover region reached: "
+            f"t={controller.hover_region_entry_time_s:.3f} s; "
+            f"LQR handoff: t={controller.handoff_time_s:.3f} s after "
+            f"{controller.consecutive_updates_required} stable updates"
+        )
+        print(
+            f"Bumpless command delta: "
+            f"{np.max(np.abs(controller.handoff_command_after - controller.handoff_command_before)):.6f}"
+        )
+        print(
+            "Post-handoff stability: "
+            f"max |altitude error|={np.max(hover_altitude_error):.4f} m, "
+            f"max speed={np.max(hover_velocity):.4f} m/s, "
+            f"max |attitude|={np.rad2deg(np.max(np.abs(hover_history[:, 4]))):.3f} deg, "
+            f"max |angular rate|={np.max(np.abs(hover_history[:, 5])):.4f} rad/s"
+        )
+    print(format_operating_point_report(lqr_controller.analysis))
 
-    plot_results(result, config=controller_config, show=False)
-    plot_trajectory(result, config=controller_config, show=False)
-    plot_control_inputs(result, label="NMPC controls", show=False)
-    animate_simulation(result, vehicle, controller_config)
+    live_simulation: LiveSimulation | None = None
+    graph_figures: list[Figure] = []
+    if not _handoff_succeeded(controller):
+        print(
+            "Controller transition failed by t=4.000 s. Continuous LQR was "
+            "not started; replay and graphs use only the available 0-4 s data."
+        )
+        graph_figures.extend(_create_graphs(result, controller_config))
+        figure, animation = animate_simulation(
+            result, vehicle, controller_config
+        )
+    else:
+        print(
+            f"Controller handoff succeeded at t={controller.handoff_time_s:.3f} s; "
+            "replaying the initial maneuver before starting real-time LQR."
+        )
+        live_simulation = LiveSimulation(
+            vehicle,
+            controller_config,
+            controller,
+            result,
+            graph_end_time_s=GRAPH_END_TIME_S,
+        )
+
+        def display_frozen_graphs(graph_result: SimulationResult) -> None:
+            graph_figures.extend(
+                _create_graphs(graph_result, controller_config)
+            )
+            plt.show(block=False)
+
+        figure, animation = animate_simulation(
+            result,
+            vehicle,
+            controller_config,
+            live_simulation=live_simulation,
+            on_graphs_ready=display_frozen_graphs,
+        )
+        live_simulation.stop()
+        graph_result = live_simulation.graph_result
+        if graph_result is not None and not graph_figures:
+            graph_figures.extend(
+                _create_graphs(graph_result, controller_config)
+            )
+            plt.show()
+        if live_simulation.error_message is not None:
+            print(
+                "Live simulation stopped after an unrecoverable error: "
+                f"{live_simulation.error_message}"
+            )
+        if graph_result is not None:
+            print(
+                f"Final graph data covers t=0 through "
+                f"{graph_result.time_s[-1]:.2f} s "
+                f"({graph_result.time_s.size} samples)."
+            )
+        print(
+            f"Live LQR updates: {live_simulation.worker_update_count}; "
+            f"measured rate={live_simulation.measured_update_frequency_hz:.2f} Hz "
+            f"(target={1.0 / live_simulation.step_s:.2f} Hz); "
+            f"worker CPU={live_simulation.worker_cpu_percent:.1f}% of one core."
+        )
+        print(
+            f"Maximum LQR step duration="
+            f"{live_simulation.maximum_step_duration_s * 1000.0:.2f} ms; "
+            f"maximum deadline lateness="
+            f"{live_simulation.maximum_lateness_s * 1000.0:.2f} ms; "
+            f"overruns={live_simulation.deadline_overrun_count}."
+        )
+        print(
+            f"Retained graph/replay sample buffers: "
+            f"{live_simulation.buffered_sample_bytes / (1024.0**2):.3f} MiB."
+        )
+    _ = figure, animation
+    if live_simulation is None:
+        print(
+            f"Graphs and replay used t=0 through {result.time_s[-1]:.2f} s."
+        )
+    application_elapsed_s = perf_counter() - application_started_s
+    application_cpu_s = process_time() - application_cpu_started_s
+    memory_label, memory_mb = _process_memory_usage_mb()
+    print(
+        f"Application average CPU utilization: "
+        f"{100.0 * application_cpu_s / max(application_elapsed_s, 1e-12):.1f}% "
+        f"of one core."
+    )
+    print(f"Application {memory_label}: {memory_mb:.1f} MiB.")
+    print(
+        f"Total execution time: {application_elapsed_s:.3f} s"
+    )
 
 
 if __name__ == "__main__":

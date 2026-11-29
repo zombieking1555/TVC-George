@@ -1,7 +1,10 @@
 """Numerical integration, controller selection, and sampled simulation data."""
 
 from collections.abc import Callable
+from collections import deque
 from dataclasses import dataclass
+from threading import Event, Lock, Thread, current_thread
+from time import monotonic, thread_time
 
 import numpy as np
 from numpy.typing import NDArray
@@ -14,6 +17,7 @@ from actuators import (
 )
 from controller import wrapped_angle_error
 from control_analysis import OperatingPointAnalysis
+from hybrid_controller import HybridNMPCController
 from lqr import AugmentedLQRController, LQRController
 from nmpc import NonlinearMPCController
 from parameters import SimulationConfig, VehicleParameters
@@ -44,6 +48,7 @@ class SimulationResult:
     diagnostics: OperatingPointAnalysis | None = None
     control_command: NDArray[np.float64] | None = None
     actuator_state: NDArray[np.float64] | None = None
+    controller_mode: NDArray[np.str_] | None = None
 
     @property
     def position_world_m(self) -> NDArray[np.float64]:
@@ -65,6 +70,422 @@ class SimulationResult:
     def control_inputs(self) -> NDArray[np.float64] | None:
         """Alias for the actual [thrust, gimbal] input history."""
         return self.control_input
+
+
+@dataclass(frozen=True)
+class ReplaySample:
+    time_s: float
+    state: NDArray[np.float64]
+    reference_state: NDArray[np.float64]
+    control_input: NDArray[np.float64]
+    control_command: NDArray[np.float64]
+    controller_mode: str
+
+
+class LiveSimulation:
+    """Run post-handoff LQR at the configured control rate on a worker thread."""
+
+    REPLAY_BUFFER_SAMPLES = 300
+
+    def __init__(
+        self,
+        vehicle: VehicleParameters,
+        config: SimulationConfig,
+        controller: HybridNMPCController,
+        initial_result: SimulationResult,
+        *,
+        graph_end_time_s: float = 10.0,
+    ) -> None:
+        if controller.active_controller != "LQR" or controller.handoff_time_s is None:
+            raise ValueError("Live simulation requires a successful LQR handoff.")
+        if not np.isfinite(graph_end_time_s) or graph_end_time_s <= 0.0:
+            raise ValueError("graph_end_time_s must be finite and positive.")
+        if (
+            initial_result.time_s.ndim != 1
+            or initial_result.time_s.size < 2
+            or initial_result.state.shape != (initial_result.time_s.size, 6)
+            or initial_result.actuator_state is None
+            or initial_result.actuator_state.shape != (initial_result.time_s.size, 3)
+            or initial_result.reference_state is None
+            or initial_result.control_input is None
+            or initial_result.control_command is None
+        ):
+            raise ValueError(
+                "initial_result must contain state, reference, control, and actuator histories."
+            )
+        if not np.all(np.isfinite(initial_result.time_s)) or np.any(
+            np.diff(initial_result.time_s) <= 0.0
+        ):
+            raise ValueError("initial_result.time_s must be strictly increasing.")
+        if graph_end_time_s <= float(initial_result.time_s[-1]):
+            raise ValueError("The graph window must extend beyond the initial simulation.")
+        updates_to_graph_end = (
+            graph_end_time_s - float(initial_result.time_s[-1])
+        ) / controller.lqr_control_period_s
+        if not np.isclose(updates_to_graph_end, round(updates_to_graph_end), atol=1e-8):
+            raise ValueError(
+                "The graph end time must align with the LQR control update period."
+            )
+
+        self.vehicle = vehicle
+        self.config = config
+        self.controller = controller
+        self.step_s = controller.lqr_control_period_s
+        self.graph_end_time_s = float(graph_end_time_s)
+        self._reference_default = _default_reference(config)
+        self._state_lock = Lock()
+        self._step_lock = Lock()
+        self._stop_event = Event()
+        self._thread: Thread | None = None
+        self._error: Exception | None = None
+        self._graph_result: SimulationResult | None = None
+        self._graph_records: list[ReplaySample] | None = []
+        self._replay_buffer: deque[ReplaySample] = deque(
+            maxlen=self.REPLAY_BUFFER_SAMPLES
+        )
+        self._current_time_s = float(initial_result.time_s[-1])
+        self._current_state = initial_result.state[-1].copy()
+        self._current_actuator_state = initial_result.actuator_state[-1].copy()
+        self._current_command = initial_result.control_command[-1].copy()
+        self._current_control = initial_result.control_input[-1].copy()
+        self._current_reference = initial_result.reference_state[-1].copy()
+        self._current_mode = (
+            str(initial_result.controller_mode[-1])
+            if initial_result.controller_mode is not None
+            else "LQR"
+        )
+        self._worker_start_wall_s: float | None = None
+        self._worker_end_wall_s: float | None = None
+        self._worker_cpu_s = 0.0
+        self._worker_update_count = 0
+        self._deadline_overrun_count = 0
+        self._maximum_lateness_s = 0.0
+        self._maximum_step_duration_s = 0.0
+
+        graph_indices = np.flatnonzero(
+            initial_result.time_s <= self.graph_end_time_s + 1e-10
+        )
+        for index in graph_indices:
+            sample = ReplaySample(
+                time_s=float(initial_result.time_s[index]),
+                state=initial_result.state[index].copy(),
+                reference_state=initial_result.reference_state[index].copy(),
+                control_input=initial_result.control_input[index].copy(),
+                control_command=initial_result.control_command[index].copy(),
+                controller_mode=(
+                    str(initial_result.controller_mode[index])
+                    if initial_result.controller_mode is not None
+                    else "LQR"
+                ),
+            )
+            self._graph_records.append(sample)
+        replay_start = max(
+            0, initial_result.time_s.size - self.REPLAY_BUFFER_SAMPLES
+        )
+        for index in range(replay_start, initial_result.time_s.size):
+            self._replay_buffer.append(
+                ReplaySample(
+                    time_s=float(initial_result.time_s[index]),
+                    state=initial_result.state[index].copy(),
+                    reference_state=initial_result.reference_state[index].copy(),
+                    control_input=initial_result.control_input[index].copy(),
+                    control_command=initial_result.control_command[index].copy(),
+                    controller_mode=(
+                        str(initial_result.controller_mode[index])
+                        if initial_result.controller_mode is not None
+                        else "LQR"
+                    ),
+                )
+            )
+
+    @property
+    def current_time_s(self) -> float:
+        with self._state_lock:
+            return self._current_time_s
+
+    @property
+    def latest_sample(self) -> ReplaySample:
+        with self._state_lock:
+            return ReplaySample(
+                time_s=self._current_time_s,
+                state=self._current_state.copy(),
+                reference_state=self._current_reference.copy(),
+                control_input=self._current_control.copy(),
+                control_command=self._current_command.copy(),
+                controller_mode=self._current_mode,
+            )
+
+    @property
+    def graph_collection_complete(self) -> bool:
+        with self._state_lock:
+            return self._graph_result is not None
+
+    @property
+    def graph_result(self) -> SimulationResult | None:
+        with self._state_lock:
+            if self._graph_result is not None:
+                return self._graph_result
+            if self._graph_records is None:
+                return None
+            return self._make_graph_result(self._graph_records)
+
+    @property
+    def replay_buffer_size(self) -> int:
+        with self._state_lock:
+            return len(self._replay_buffer)
+
+    @property
+    def buffered_sample_bytes(self) -> int:
+        with self._state_lock:
+            replay_bytes = sum(
+                sample.state.nbytes
+                + sample.reference_state.nbytes
+                + sample.control_input.nbytes
+                + sample.control_command.nbytes
+                for sample in self._replay_buffer
+            )
+            graph_bytes = 0
+            if self._graph_result is not None:
+                for values in (
+                    self._graph_result.time_s,
+                    self._graph_result.state,
+                    self._graph_result.reference_state,
+                    self._graph_result.control_input,
+                    self._graph_result.control_command,
+                ):
+                    if values is not None:
+                        graph_bytes += values.nbytes
+            elif self._graph_records is not None:
+                graph_bytes = sum(
+                    sample.state.nbytes
+                    + sample.reference_state.nbytes
+                    + sample.control_input.nbytes
+                    + sample.control_command.nbytes
+                    + 8
+                    for sample in self._graph_records
+                )
+            return replay_bytes + graph_bytes
+
+    @property
+    def error_message(self) -> str | None:
+        with self._state_lock:
+            return None if self._error is None else str(self._error)
+
+    @property
+    def worker_update_count(self) -> int:
+        return self._worker_update_count
+
+    @property
+    def is_running(self) -> bool:
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    @property
+    def measured_update_frequency_hz(self) -> float:
+        elapsed = self.worker_wall_time_s
+        return self._worker_update_count / elapsed if elapsed > 0.0 else 0.0
+
+    @property
+    def worker_wall_time_s(self) -> float:
+        if self._worker_start_wall_s is None:
+            return 0.0
+        end_time = (
+            self._worker_end_wall_s
+            if self._worker_end_wall_s is not None
+            else monotonic()
+        )
+        return max(0.0, end_time - self._worker_start_wall_s)
+
+    @property
+    def worker_cpu_percent(self) -> float:
+        elapsed = self.worker_wall_time_s
+        return 100.0 * self._worker_cpu_s / elapsed if elapsed > 0.0 else 0.0
+
+    @property
+    def maximum_lateness_s(self) -> float:
+        return self._maximum_lateness_s
+
+    @property
+    def deadline_overrun_count(self) -> int:
+        return self._deadline_overrun_count
+
+    @property
+    def maximum_step_duration_s(self) -> float:
+        return self._maximum_step_duration_s
+
+    def start(self) -> None:
+        with self._state_lock:
+            if self._thread is not None:
+                raise RuntimeError("The live simulation has already been started.")
+            if self.controller.active_controller != "LQR":
+                raise RuntimeError("LQR is not active; continuous simulation is unsafe.")
+            self._stop_event.clear()
+            self._worker_start_wall_s = monotonic()
+            self._thread = Thread(
+                target=self._run_worker,
+                name="live-lqr-simulation",
+                daemon=False,
+            )
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop_event.set()
+        thread = self._thread
+        if thread is not None and thread is not current_thread():
+            thread.join()
+        with self._state_lock:
+            if self._worker_end_wall_s is None and self._worker_start_wall_s is not None:
+                self._worker_end_wall_s = monotonic()
+
+    def step_once(self) -> None:
+        """Perform one exact LQR control/integration update."""
+        with self._step_lock:
+            with self._state_lock:
+                start_time_s = self._current_time_s
+                initial_augmented_state = np.concatenate(
+                    (self._current_state, self._current_actuator_state)
+                )
+            end_time_s = start_time_s + self.step_s
+            if abs(end_time_s - self.graph_end_time_s) <= self.step_s * 1e-8:
+                end_time_s = self.graph_end_time_s
+            reference = evaluate_reference(
+                self.config.reference_trajectory,
+                start_time_s,
+                self._reference_default,
+            )
+            command, mode = self.controller.update(
+                start_time_s, initial_augmented_state, reference
+            )
+            if mode != "LQR":
+                raise RuntimeError("Live simulation unexpectedly left LQR control.")
+
+            def held_derivative(
+                time_s: float, augmented_state: NDArray[np.float64]
+            ) -> NDArray[np.float64]:
+                _ = time_s
+                actuator = evaluate_actuator_dynamics(
+                    augmented_state[6:9], command, self.config
+                )
+                dynamics = evaluate_dynamics(
+                    augmented_state[:6],
+                    actuator.actual_control,
+                    self.vehicle,
+                    self.config.gravity_m_s2,
+                )
+                return np.concatenate(
+                    (dynamics.state_derivative, actuator.state_derivative)
+                )
+
+            integrated_times, integrated_states = _integrate_with_ground_contact(
+                start_time_s,
+                end_time_s,
+                initial_augmented_state,
+                np.array([end_time_s], dtype=float),
+                held_derivative,
+                self.vehicle,
+                self.config,
+            )
+            next_augmented_state = integrated_states[
+                int(np.searchsorted(integrated_times, end_time_s))
+            ]
+            next_state = next_augmented_state[:6].copy()
+            next_actuator_state = next_augmented_state[6:9].copy()
+            next_reference = evaluate_reference(
+                self.config.reference_trajectory,
+                end_time_s,
+                self._reference_default,
+            )
+            next_control = evaluate_actuator_dynamics(
+                next_actuator_state, command, self.config
+            ).actual_control.copy()
+            sample = ReplaySample(
+                time_s=end_time_s,
+                state=next_state,
+                reference_state=next_reference.copy(),
+                control_input=next_control,
+                control_command=command.copy(),
+                controller_mode=mode,
+            )
+            with self._state_lock:
+                self._current_time_s = end_time_s
+                self._current_state = next_state
+                self._current_actuator_state = next_actuator_state
+                self._current_command = command.copy()
+                self._current_control = next_control
+                self._current_reference = next_reference.copy()
+                self._current_mode = mode
+                self._replay_buffer.append(sample)
+                self._record_graph_sample(sample)
+
+    def _record_graph_sample(self, sample: ReplaySample) -> None:
+        if self._graph_records is None:
+            return
+        if sample.time_s > self.graph_end_time_s + 1e-10:
+            raise RuntimeError(
+                "The graph collection crossed its 10-second boundary."
+            )
+        if abs(sample.time_s - self.graph_end_time_s) <= self.step_s * 1e-8:
+            sample = ReplaySample(
+                time_s=self.graph_end_time_s,
+                state=sample.state,
+                reference_state=sample.reference_state,
+                control_input=sample.control_input,
+                control_command=sample.control_command,
+                controller_mode=sample.controller_mode,
+            )
+        self._graph_records.append(sample)
+        if sample.time_s == self.graph_end_time_s:
+            self._graph_result = self._make_graph_result(self._graph_records)
+            self._graph_records = None
+
+    @staticmethod
+    def _make_graph_result(records: list[ReplaySample]) -> SimulationResult:
+        return SimulationResult(
+            time_s=np.asarray([sample.time_s for sample in records], dtype=float),
+            state=np.vstack([sample.state for sample in records]),
+            reference_state=np.vstack(
+                [sample.reference_state for sample in records]
+            ),
+            control_input=np.vstack(
+                [sample.control_input for sample in records]
+            ),
+            control_command=np.vstack(
+                [sample.control_command for sample in records]
+            ),
+            controller_mode=np.asarray(
+                [sample.controller_mode for sample in records], dtype="U4"
+            ),
+        )
+
+    def _run_worker(self) -> None:
+        deadline = monotonic() + self.step_s
+        cpu_started = thread_time()
+        try:
+            while not self._stop_event.is_set():
+                delay_s = deadline - monotonic()
+                if delay_s > 0.0 and self._stop_event.wait(delay_s):
+                    break
+                lateness_s = max(0.0, monotonic() - deadline)
+                self._maximum_lateness_s = max(
+                    self._maximum_lateness_s, lateness_s
+                )
+                if lateness_s > self.step_s:
+                    self._deadline_overrun_count += 1
+                step_started = monotonic()
+                self.step_once()
+                step_duration_s = monotonic() - step_started
+                self._maximum_step_duration_s = max(
+                    self._maximum_step_duration_s, step_duration_s
+                )
+                self._worker_update_count += 1
+                deadline += self.step_s
+        except Exception as error:
+            with self._state_lock:
+                self._error = error
+        finally:
+            self._worker_cpu_s = thread_time() - cpu_started
+            self._worker_end_wall_s = monotonic()
+            self._stop_event.set()
 
 
 @dataclass(frozen=True)
@@ -342,6 +763,18 @@ def run_simulation(
             raise ValueError("NMPC controller and simulation gravity must match.")
         if actuator_configuration_signature(config.controller.actuator_config) != actuator_configuration_signature(config):
             raise ValueError("NMPC controller and simulation actuator settings must match.")
+    if isinstance(config.controller, HybridNMPCController):
+        nmpc = config.controller.nmpc
+        if nmpc.vehicle_parameters != vehicle:
+            raise ValueError("Hybrid NMPC controller was designed for different vehicle parameters.")
+        if not np.isclose(nmpc.gravity_m_s2, config.gravity_m_s2):
+            raise ValueError("Hybrid NMPC controller and simulation gravity must match.")
+        if actuator_configuration_signature(nmpc.actuator_config) != actuator_configuration_signature(config):
+            raise ValueError("Hybrid NMPC controller and simulation actuator settings must match.")
+        if config.controller.lqr.vehicle_parameters != vehicle:
+            raise ValueError("Hybrid LQR controller was designed for different vehicle parameters.")
+        if not np.isclose(config.controller.lqr.gravity_m_s2, config.gravity_m_s2):
+            raise ValueError("Hybrid LQR controller and simulation gravity must match.")
 
     sample_count = int(np.floor(config.duration_s / config.output_step_s))
     sample_times = config.output_step_s * np.arange(sample_count + 1, dtype=float)
@@ -398,7 +831,10 @@ def run_simulation(
         )
 
     sampled_commands: NDArray[np.float64] | None = None
-    if isinstance(config.controller, NonlinearMPCController):
+    sampled_modes: NDArray[np.str_] | None = None
+    if isinstance(
+        config.controller, (NonlinearMPCController, HybridNMPCController)
+    ):
         # NMPC is evaluated at a fixed control period and held between updates.
         # This preserves its sampled-data design and avoids optimizing at every
         # internal adaptive ODE solver stage.
@@ -408,27 +844,52 @@ def run_simulation(
         current_state = initial_augmented_state.copy()
         sample_cursor = 1
         current_time = 0.0
-        sampled_commands[0] = config.controller.command(
-            build_augmented_state(current_state[:6], current_state[6:9], config),
-            evaluate_reference(config.reference_trajectory, 0.0, reference_default),
+        sampled_modes = np.empty(sample_times.size, dtype="U4")
+        first_reference = evaluate_reference(
+            config.reference_trajectory, 0.0, reference_default
         )
+        first_augmented_state = build_augmented_state(
+            current_state[:6], current_state[6:9], config
+        )
+        if isinstance(config.controller, HybridNMPCController):
+            sampled_commands[0], sampled_modes[0] = config.controller.update(
+                0.0, first_augmented_state, first_reference
+            )
+        else:
+            sampled_commands[0] = config.controller.command(
+                first_augmented_state, first_reference
+            )
+            sampled_modes[0] = "NMPC"
         while current_time < config.duration_s - 1e-12:
+            control_period_s = config.controller.control_period_s
+            if (
+                isinstance(config.controller, HybridNMPCController)
+                and config.controller.active_controller == "LQR"
+            ):
+                control_period_s = config.controller.lqr_control_period_s
             end_time = min(
-                current_time + config.controller.control_period_s,
+                current_time + control_period_s,
                 config.duration_s,
             )
             if current_time == 0.0:
                 held_command = sampled_commands[0].copy()
+                held_mode = sampled_modes[0]
             else:
                 reference = evaluate_reference(
                     config.reference_trajectory, current_time, reference_default
                 )
-                held_command = config.controller.command(
-                    build_augmented_state(
-                        current_state[:6], current_state[6:9], config
-                    ),
-                    reference,
+                augmented_state = build_augmented_state(
+                    current_state[:6], current_state[6:9], config
                 )
+                if isinstance(config.controller, HybridNMPCController):
+                    held_command, held_mode = config.controller.update(
+                        current_time, augmented_state, reference
+                    )
+                else:
+                    held_command = config.controller.command(
+                        augmented_state, reference
+                    )
+                    held_mode = "NMPC"
 
             def held_derivative(
                 time_s: float, augmented_state: NDArray[np.float64]
@@ -472,6 +933,7 @@ def run_simulation(
                 state_index = int(np.searchsorted(integrated_times, sample_time))
                 augmented_history[sample_cursor] = integrated_states[state_index]
                 sampled_commands[sample_cursor] = held_command
+                sampled_modes[sample_cursor] = held_mode
                 sample_cursor += 1
             current_time = end_time
         if sample_cursor != sample_times.size:
@@ -531,7 +993,12 @@ def run_simulation(
 
     if isinstance(
         config.controller,
-        (LQRController, AugmentedLQRController, NonlinearMPCController),
+        (
+            LQRController,
+            AugmentedLQRController,
+            NonlinearMPCController,
+            HybridNMPCController,
+        ),
     ):
         nominal_control = config.controller.equilibrium_input
         diagnostics = config.controller.analysis
@@ -577,4 +1044,5 @@ def run_simulation(
         net_torque_nm=net_torques,
         diagnostics=diagnostics,
         actuator_state=solution_y[6:9].T.copy(),
+        controller_mode=sampled_modes,
     )
