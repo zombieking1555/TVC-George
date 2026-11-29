@@ -5,13 +5,70 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from parameters import SimulationConfig
+from parameters import ActuatorParameters3D, SimulationConfig
 
 
 @dataclass(frozen=True)
 class ActuatorEvaluation:
     actual_control: NDArray[np.float64]
     state_derivative: NDArray[np.float64]
+
+
+@dataclass(frozen=True)
+class ActuatorEvaluation3D:
+    actual_control: NDArray[np.float64]
+    state_derivative: NDArray[np.float64]
+
+
+def evaluate_actuator_dynamics_3d(
+    actuator_state: ArrayLike,
+    command: ArrayLike,
+    config: ActuatorParameters3D,
+) -> ActuatorEvaluation3D:
+    """Evaluate one thrust and two first-order gimbal actuators.
+
+    The actuator state and command orders are [thrust, gimbal_1, gimbal_2].
+    Gimbal travel and slew rate are bounded; lag dynamics are smooth near hover.
+    """
+    state = np.asarray(actuator_state, dtype=float)
+    desired = np.asarray(command, dtype=float)
+    if state.shape != (3,) or not np.all(np.isfinite(state)):
+        raise ValueError("actuator_state must contain three finite values.")
+    if desired.shape != (3,) or not np.all(np.isfinite(desired)):
+        raise ValueError("command must contain finite thrust and two gimbal targets.")
+
+    lower_gimbal = np.asarray(config.minimum_gimbal_angle_rad, dtype=float)
+    upper_gimbal = np.asarray(config.maximum_gimbal_angle_rad, dtype=float)
+    target = desired.copy()
+    target[0] = np.clip(
+        target[0], config.minimum_thrust_n, config.maximum_thrust_n
+    )
+    target[1:3] = np.clip(target[1:3], lower_gimbal, upper_gimbal)
+
+    actual = state.copy()
+    actual[0] = np.clip(
+        actual[0], config.minimum_thrust_n, config.maximum_thrust_n
+    )
+    actual[1:3] = np.clip(actual[1:3], lower_gimbal, upper_gimbal)
+
+    thrust_rate = (
+        target[0] - actual[0]
+    ) / config.thrust_response_lag_s
+    gimbal_rates = (
+        target[1:3] - actual[1:3]
+    ) / np.asarray(config.gimbal_response_lag_s, dtype=float)
+    maximum_rates = np.asarray(
+        config.maximum_gimbal_angular_velocity_rad_s, dtype=float
+    )
+    gimbal_rates = np.clip(gimbal_rates, -maximum_rates, maximum_rates)
+    at_lower_stop = (actual[1:3] <= lower_gimbal) & (gimbal_rates < 0.0)
+    at_upper_stop = (actual[1:3] >= upper_gimbal) & (gimbal_rates > 0.0)
+    gimbal_rates[at_lower_stop | at_upper_stop] = 0.0
+
+    return ActuatorEvaluation3D(
+        actual_control=actual,
+        state_derivative=np.array([thrust_rate, *gimbal_rates], dtype=float),
+    )
 
 
 def actuator_state_names(config: SimulationConfig) -> tuple[str, ...]:

@@ -7,12 +7,11 @@ NMPC to command thrust magnitude and gimbal angle while predicting nonlinear
 vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
 gimbal slew-rate and acceleration limits, and configurable response lags.
 
-The original planar API remains available. A Stage 1 3D physics API is also
-available in `physics_3d.py` and `simulation_3d.py`; it models a single
-two-axis-gimballed propeller and free-flight rigid-body motion. Sensor,
-controller, handoff, ground-contact, output, and visualization integration
-remain planar until their later migration stages are completed. A standalone
-3D sensor suite is now available for measurement simulation.
+The original planar API remains available. The staged 3D extension now includes
+single-propeller rigid-body physics, standalone sensors, and local actuator-aware
+LQR design. The 3D sensor suite and controller are not yet wired into the main
+simulation, NMPC, handoff, output, or visualization paths; those integrations
+remain for later stages.
 
 ## Setup and run
 
@@ -73,6 +72,9 @@ python -m unittest discover -s tests -v
   without coupling them to a controller.
 - `lqr.py` designs continuous-time LQR state feedback around an explicitly
   supplied physical or actuator-aware equilibrium.
+- `lqr_3d.py` linearizes the 3D plant in minimal attitude-error coordinates,
+  checks controllability, and designs LQR over the vehicle and three actuator
+  states.
 - `nmpc.py` performs bounded nonlinear finite-horizon feedback using the
   shared augmented vehicle and actuator model.
 - `simulation.py` integrates fixed-input or state-feedback runs and
@@ -197,6 +199,40 @@ channel's noise and drift sequences.
 `SensorConfig` and `SensorSuite` retain their existing planar dimensions and
 behavior. Stage 2 does not yet connect `SensorSuite3D` to simulation execution,
 the estimator, or a 3D controller; those integrations belong to later stages.
+
+## Stage 3 3D LQR
+
+`ActuatorParameters3D` and `evaluate_actuator_dynamics_3d` define one bounded
+thrust channel and two bounded gimbal channels. The local model includes
+first-order thrust and gimbal response, thrust limits, gimbal hard stops, and
+per-axis gimbal slew-rate limits. Default response lags are 0.10 s for thrust
+and 0.05 s for each gimbal; default gimbal travel is ±15 degrees with a
+2.6 rad/s slew-rate limit.
+
+`design_lqr_3d` linearizes in the 15-state coordinate order
+`[position_world(3), velocity_world(3), right attitude-error rotation_vector(3),
+angular_velocity_body(3), actual_thrust, actual_gimbal_angles(2)]`.
+Attitude error is a three-component rotation vector relative to the operating
+quaternion, avoiding the redundant fourth quaternion coordinate in the Riccati
+problem. The command order remains `[thrust, gimbal_1, gimbal_2]`. `Q` is
+15×15 and `R` is 3×3. `LQRController3D.command` accepts the physical 13-state,
+actual actuator state `[thrust, gimbal_1, gimbal_2]`, and an optional static
+world-position reference. Pass measured or estimated state values; the
+controller has no connection to simulation ground truth.
+
+The default upright hover is `T = mass * gravity`, with zero gimbal angles.
+For the default propulsion point directly below the center of mass, the thrust
+line has no yaw moment. The computed controllability rank is 13/15: yaw angle
+and yaw rate are neutral, uncontrollable modes, not stabilized modes. LQR
+therefore designs feedback on the controllable subspace and reports those
+neutral modes; `Q` must not penalize an uncontrollable direction. This is a
+physical limitation of the selected model, not an omitted controller channel.
+The rank calculation uses normalized state/input coordinates and a scaled time
+coordinate to keep the fast actuator poles from dominating the numerical
+controllability matrix.
+The validated nonlinear small-perturbation case stabilizes position, roll,
+pitch, and their rates while preserving the initial yaw. This stage does not
+yet connect 3D LQR to `simulation_3d.py`, NMPC, or controller handoff.
 
 ## References, operating points, and controllability
 

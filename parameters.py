@@ -132,6 +132,61 @@ class VehicleParameters3D:
 
 
 @dataclass(frozen=True)
+class ActuatorParameters3D:
+    """Limits and first-order response times for one thrust and two gimbals."""
+
+    minimum_thrust_n: float = 0.0
+    maximum_thrust_n: float = 20.0
+    thrust_response_lag_s: float = 0.10
+    minimum_gimbal_angle_rad: tuple[float, float] = (
+        -0.2617993877991494,
+        -0.2617993877991494,
+    )
+    maximum_gimbal_angle_rad: tuple[float, float] = (
+        0.2617993877991494,
+        0.2617993877991494,
+    )
+    gimbal_response_lag_s: tuple[float, float] = (0.05, 0.05)
+    maximum_gimbal_angular_velocity_rad_s: tuple[float, float] = (2.6, 2.6)
+
+    def __post_init__(self) -> None:
+        if (
+            not np.isfinite(self.minimum_thrust_n)
+            or not np.isfinite(self.maximum_thrust_n)
+            or self.minimum_thrust_n < 0.0
+            or self.maximum_thrust_n <= self.minimum_thrust_n
+        ):
+            raise ValueError(
+                "Thrust limits must be finite, non-negative, and strictly ordered."
+            )
+        if (
+            not np.isfinite(self.thrust_response_lag_s)
+            or self.thrust_response_lag_s <= 0.0
+        ):
+            raise ValueError("thrust_response_lag_s must be finite and positive.")
+        for name, value in (
+            ("minimum_gimbal_angle_rad", self.minimum_gimbal_angle_rad),
+            ("maximum_gimbal_angle_rad", self.maximum_gimbal_angle_rad),
+            ("gimbal_response_lag_s", self.gimbal_response_lag_s),
+            (
+                "maximum_gimbal_angular_velocity_rad_s",
+                self.maximum_gimbal_angular_velocity_rad_s,
+            ),
+        ):
+            vector = _vector2(value, name)
+            if name in (
+                "gimbal_response_lag_s",
+                "maximum_gimbal_angular_velocity_rad_s",
+            ) and np.any(vector <= 0.0):
+                raise ValueError(f"{name} values must be finite and positive.")
+        if np.any(
+            np.asarray(self.minimum_gimbal_angle_rad, dtype=float)
+            >= np.asarray(self.maximum_gimbal_angle_rad, dtype=float)
+        ):
+            raise ValueError("Gimbal angle limits must be strictly ordered per axis.")
+
+
+@dataclass(frozen=True)
 class SensorConfig:
     """Noise, resolution, update rate, and latency for sensor channels."""
 
