@@ -26,6 +26,11 @@ def evaluate_dynamics(
     control: ControlVector,
     vehicle: VehicleParameters,
     gravity_m_s2: float = 9.81,
+    *,
+    external_force_world_n: NDArray[np.float64] | None = None,
+    external_torque_nm: float = 0.0,
+    translational_damping_n_s_m: float = 0.0,
+    rotational_damping_nm_s_rad: float = 0.0,
 ) -> DynamicsEvaluation:
     """Evaluate xdot=f(x,u) from state [x,z,vx,vz,theta,omega] and
     control [thrust magnitude in N, gimbal angle in rad].
@@ -43,18 +48,44 @@ def evaluate_dynamics(
         raise ValueError("Thrust magnitude must be non-negative.")
     if not np.isfinite(gravity_m_s2) or gravity_m_s2 < 0.0:
         raise ValueError("gravity_m_s2 must be finite and non-negative.")
+    if external_force_world_n is None:
+        external_force = np.zeros(2, dtype=float)
+    else:
+        external_force = np.asarray(external_force_world_n, dtype=float)
+        if external_force.shape != (2,) or not np.all(np.isfinite(external_force)):
+            raise ValueError("external_force_world_n must contain two finite values.")
+    if not np.isfinite(external_torque_nm):
+        raise ValueError("external_torque_nm must be finite.")
+    if (
+        not np.isfinite(translational_damping_n_s_m)
+        or translational_damping_n_s_m < 0.0
+    ):
+        raise ValueError("translational_damping_n_s_m must be finite and non-negative.")
+    if (
+        not np.isfinite(rotational_damping_nm_s_rad)
+        or rotational_damping_nm_s_rad < 0.0
+    ):
+        raise ValueError("rotational_damping_nm_s_rad must be finite and non-negative.")
 
     thrust_magnitude_n, gimbal_angle_rad = control
     vx, vz, angle_rad, angular_velocity_rad_s = state[2], state[3], state[4], state[5]
     rotation = rotation_matrix_body_to_world(angle_rad)
     thrust_body_n = thrust_force_body(thrust_magnitude_n, gimbal_angle_rad)
     thrust_world_n = rotation @ thrust_body_n
-    net_force_world_n = thrust_world_n + np.array(
-        [0.0, -vehicle.mass_kg * gravity_m_s2], dtype=float
+    velocity_world = np.array([vx, vz], dtype=float)
+    net_force_world_n = (
+        thrust_world_n
+        + np.array([0.0, -vehicle.mass_kg * gravity_m_s2], dtype=float)
+        + external_force
+        - translational_damping_n_s_m * velocity_world
     )
     acceleration_world = net_force_world_n / vehicle.mass_kg
 
-    torque_nm = thrust_torque_about_com_body(vehicle, thrust_body_n)
+    torque_nm = (
+        thrust_torque_about_com_body(vehicle, thrust_body_n)
+        + external_torque_nm
+        - rotational_damping_nm_s_rad * angular_velocity_rad_s
+    )
     angular_acceleration_rad_s2 = torque_nm / vehicle.moment_of_inertia_kg_m2
     derivative = np.array(
         [

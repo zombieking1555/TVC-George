@@ -7,7 +7,12 @@ from pathlib import Path
 
 import numpy as np
 
-from csv_export import ACTUATOR_STATE_COLUMNS, STATE_COLUMNS, save_simulation_csv
+from csv_export import (
+    ACTUATOR_STATE_COLUMNS,
+    CONTROL_COMMAND_COLUMNS,
+    STATE_COLUMNS,
+    save_simulation_csv,
+)
 from simulation import SimulationResult
 
 
@@ -75,6 +80,40 @@ class CsvExportTests(unittest.TestCase):
         self.assertAlmostEqual(
             float(rows[-1][ACTUATOR_STATE_COLUMNS[0]]), 1.2
         )
+
+    def test_exports_command_measurement_estimate_and_disturbance_histories(self) -> None:
+        time_s = np.array([0.0, 0.1, 0.2])
+        states = np.zeros((3, 6))
+        actuators = np.column_stack((np.ones(3), np.linspace(0.0, 0.1, 3), np.zeros(3)))
+        commands = np.column_stack((np.ones(3), np.linspace(0.0, 0.2, 3)))
+        result = SimulationResult(
+            time_s=time_s,
+            state=states,
+            actuator_state=actuators,
+            control_command=commands,
+            measured_state=states + 0.01,
+            measured_actuator_state=actuators,
+            estimated_state=states + 0.02,
+            estimated_actuator_state=actuators,
+            disturbance_force_world_n=np.ones((3, 2)),
+            disturbance_torque_nm=np.ones(3) * 0.1,
+        )
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            path = save_simulation_csv(
+                result, {"SIMULATION_PROFILE": "mild"},
+                Path(temporary_directory) / "simulation_data",
+            )
+            lines = path.read_text(encoding="utf-8").splitlines()
+            rows = list(csv.DictReader(
+                line for line in lines if not line.startswith("#")
+            ))
+
+        self.assertIn("# SIMULATION_PROFILE='mild'", lines)
+        self.assertIn(CONTROL_COMMAND_COLUMNS[1], rows[0])
+        self.assertIn("measured_x_m", rows[0])
+        self.assertIn("estimated_x_m", rows[0])
+        self.assertIn("disturbance_torque_nm", rows[0])
+        self.assertAlmostEqual(float(rows[-1][CONTROL_COMMAND_COLUMNS[1]]), 0.2)
 
 
 if __name__ == "__main__":

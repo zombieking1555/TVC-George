@@ -20,7 +20,7 @@ from csv_export import save_simulation_csv
 from hybrid_controller import HybridNMPCController
 from lqr import design_augmented_lqr
 from nmpc import NonlinearMPCController
-from parameters import SimulationConfig, VehicleParameters
+from parameters import SimulationConfig, VehicleParameters, simulation_profile
 from playback import animate_simulation
 from references import ReferenceState, constant_reference
 from simulation import LiveSimulation, SimulationResult, run_simulation
@@ -128,7 +128,8 @@ def main() -> None:
         theta_rad=np.deg2rad(DESIRED_BODY_ANGLE_DEG),
         omega_rad_s=np.deg2rad(DESIRED_ANGULAR_VELOCITY_DEG_S),
     )
-    config = SimulationConfig(
+    config = replace(
+        simulation_profile("mild"),
         duration_s=4.0,
         output_step_s=0.01,
         initial_position_world_m=(INITIAL_X_M, INITIAL_Z_M),
@@ -203,6 +204,7 @@ def main() -> None:
     csv_path = save_simulation_csv(
         result,
         {
+            "SIMULATION_PROFILE": "mild",
             "DESIRED_X_M": DESIRED_X_M,
             "DESIRED_Z_M": DESIRED_Z_M,
             "DESIRED_VX_M_S": DESIRED_VX_M_S,

@@ -2,7 +2,7 @@
 
 from collections.abc import Callable
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from threading import Event, Lock, Thread, current_thread
 from time import monotonic, thread_time
 
@@ -17,11 +17,14 @@ from actuators import (
 )
 from controller import wrapped_angle_error
 from control_analysis import OperatingPointAnalysis
+from disturbances import DisturbanceProfile, DisturbanceSample
+from estimator import ExtendedKalmanFilter
 from hybrid_controller import HybridNMPCController
 from lqr import AugmentedLQRController, LQRController
 from nmpc import NonlinearMPCController
-from parameters import SimulationConfig, VehicleParameters
+from parameters import ModelMismatchConfig, SimulationConfig, VehicleParameters
 from physics import (
+    DynamicsEvaluation,
     apply_ground_reaction,
     evaluate_dynamics,
     ground_contact_geometry,
@@ -29,6 +32,7 @@ from physics import (
     ground_reaction_force_n,
 )
 from references import ReferenceState, evaluate_reference
+from sensors import SensorMeasurement, SensorSuite
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,14 @@ class SimulationResult:
     control_command: NDArray[np.float64] | None = None
     actuator_state: NDArray[np.float64] | None = None
     controller_mode: NDArray[np.str_] | None = None
+    measured_state: NDArray[np.float64] | None = None
+    measured_actuator_state: NDArray[np.float64] | None = None
+    estimated_state: NDArray[np.float64] | None = None
+    estimated_actuator_state: NDArray[np.float64] | None = None
+    disturbance_force_world_n: NDArray[np.float64] | None = None
+    disturbance_torque_nm: NDArray[np.float64] | None = None
+    nominal_vehicle_parameters: VehicleParameters | None = None
+    actual_vehicle_parameters: VehicleParameters | None = None
 
     @property
     def position_world_m(self) -> NDArray[np.float64]:
@@ -67,6 +79,12 @@ class SimulationResult:
         return self.state[:, 5]
 
     @property
+    def actual_gimbal_angle_rad(self) -> NDArray[np.float64] | None:
+        if self.control_input is None:
+            return None
+        return self.control_input[:, 1]
+
+    @property
     def control_inputs(self) -> NDArray[np.float64] | None:
         """Alias for the actual [thrust, gimbal] input history."""
         return self.control_input
@@ -80,6 +98,108 @@ class ReplaySample:
     control_input: NDArray[np.float64]
     control_command: NDArray[np.float64]
     controller_mode: str
+
+
+def _actual_vehicle_parameters(
+    nominal_vehicle: VehicleParameters,
+    mismatch: ModelMismatchConfig,
+) -> VehicleParameters:
+    if not mismatch.enabled:
+        return nominal_vehicle
+    center_of_mass = (
+        np.asarray(nominal_vehicle.center_of_mass_body_m, dtype=float)
+        + np.asarray(mismatch.center_of_mass_offset_body_m, dtype=float)
+    )
+    return replace(
+        nominal_vehicle,
+        mass_kg=nominal_vehicle.mass_kg * mismatch.mass_scale,
+        moment_of_inertia_kg_m2=(
+            nominal_vehicle.moment_of_inertia_kg_m2 * mismatch.inertia_scale
+        ),
+        center_of_mass_body_m=tuple(center_of_mass),
+    )
+
+
+def _actual_actuator_config(
+    nominal_config: SimulationConfig,
+    mismatch: ModelMismatchConfig,
+) -> SimulationConfig:
+    if not mismatch.enabled:
+        return nominal_config
+    actual_values = {
+        "gimbal_actuator_lag_s": mismatch.actual_gimbal_actuator_lag_s,
+        "thrust_response_lag_s": mismatch.actual_thrust_response_lag_s,
+        "maximum_gimbal_angular_velocity_rad_s": (
+            mismatch.actual_maximum_gimbal_angular_velocity_rad_s
+        ),
+        "maximum_gimbal_angular_acceleration_rad_s2": (
+            mismatch.actual_maximum_gimbal_angular_acceleration_rad_s2
+        ),
+        "gimbal_position_resolution_rad": (
+            mismatch.actual_gimbal_position_resolution_rad
+        ),
+        "gimbal_deadband_rad": mismatch.actual_gimbal_deadband_rad,
+    }
+    return replace(
+        nominal_config,
+        **{
+            name: value
+            for name, value in actual_values.items()
+            if value is not None
+        },
+    )
+
+
+def _plant_dynamics(
+    time_s: float,
+    state: NDArray[np.float64],
+    actuator_output: NDArray[np.float64],
+    actual_vehicle: VehicleParameters,
+    config: SimulationConfig,
+    disturbances: DisturbanceProfile,
+) -> tuple[DynamicsEvaluation, DisturbanceSample]:
+    if config.disturbance_config.enabled:
+        disturbance = disturbances.evaluate(time_s)
+    else:
+        disturbance = DisturbanceSample(np.zeros(2, dtype=float), 0.0)
+    mismatch = config.model_mismatch
+    effective_control = np.asarray(actuator_output, dtype=float).copy()
+    if mismatch.enabled:
+        effective_control[0] *= mismatch.thrust_scale
+    if (
+        not config.disturbance_config.enabled
+        and (
+            not mismatch.enabled
+            or (
+                mismatch.translational_damping_n_s_m == 0.0
+                and mismatch.rotational_damping_nm_s_rad == 0.0
+            )
+        )
+    ):
+        return (
+            evaluate_dynamics(
+                state,
+                effective_control,
+                actual_vehicle,
+                config.gravity_m_s2,
+            ),
+            disturbance,
+        )
+    dynamics = evaluate_dynamics(
+        state,
+        effective_control,
+        actual_vehicle,
+        config.gravity_m_s2,
+        external_force_world_n=disturbance.force_world_n,
+        external_torque_nm=disturbance.torque_nm,
+        translational_damping_n_s_m=(
+            mismatch.translational_damping_n_s_m if mismatch.enabled else 0.0
+        ),
+        rotational_damping_nm_s_rad=(
+            mismatch.rotational_damping_nm_s_rad if mismatch.enabled else 0.0
+        ),
+    )
+    return dynamics, disturbance
 
 
 class LiveSimulation:
@@ -127,7 +247,9 @@ class LiveSimulation:
                 "The graph end time must align with the LQR control update period."
             )
 
-        self.vehicle = vehicle
+        self.vehicle = _actual_vehicle_parameters(vehicle, config.model_mismatch)
+        self.actuator_config = _actual_actuator_config(config, config.model_mismatch)
+        self.disturbances = DisturbanceProfile(config.disturbance_config)
         self.config = config
         self.controller = controller
         self.step_s = controller.lqr_control_period_s
@@ -146,6 +268,29 @@ class LiveSimulation:
         self._current_time_s = float(initial_result.time_s[-1])
         self._current_state = initial_result.state[-1].copy()
         self._current_actuator_state = initial_result.actuator_state[-1].copy()
+        self._sensor_suite = SensorSuite(config.sensor_config)
+        for time_s, state, actuator_state in zip(
+            initial_result.time_s,
+            initial_result.state,
+            initial_result.actuator_state,
+        ):
+            self._sensor_suite.measure(float(time_s), state, actuator_state)
+        initial_measurement = self._sensor_suite.measure(
+            self._current_time_s,
+            self._current_state,
+            self._current_actuator_state,
+        )
+        self._estimator = (
+            ExtendedKalmanFilter(
+                vehicle,
+                config,
+                config.estimator_config,
+                initial_measurement,
+                self._current_time_s,
+            )
+            if config.estimator_config.enabled
+            else None
+        )
         self._current_command = initial_result.control_command[-1].copy()
         self._current_control = initial_result.control_input[-1].copy()
         self._current_reference = initial_result.reference_state[-1].copy()
@@ -353,8 +498,24 @@ class LiveSimulation:
                 start_time_s,
                 self._reference_default,
             )
+            measurement = self._sensor_suite.measure(
+                start_time_s, self._current_state, self._current_actuator_state
+            )
+            if self._estimator is not None:
+                estimated_state, estimated_actuators = self._estimator.update(
+                    start_time_s, measurement, self._current_command
+                )
+                measurement = SensorMeasurement(
+                    estimated_state,
+                    estimated_actuators,
+                    measurement.physical_sample_time_s,
+                    measurement.actuator_sample_time_s,
+                )
+            controller_state = np.concatenate(
+                (measurement.physical_state, measurement.actuator_state)
+            )
             command, mode = self.controller.update(
-                start_time_s, initial_augmented_state, reference
+                start_time_s, controller_state, reference
             )
             if mode != "LQR":
                 raise RuntimeError("Live simulation unexpectedly left LQR control.")
@@ -362,15 +523,16 @@ class LiveSimulation:
             def held_derivative(
                 time_s: float, augmented_state: NDArray[np.float64]
             ) -> NDArray[np.float64]:
-                _ = time_s
                 actuator = evaluate_actuator_dynamics(
-                    augmented_state[6:9], command, self.config
+                    augmented_state[6:9], command, self.actuator_config
                 )
-                dynamics = evaluate_dynamics(
+                dynamics, _ = _plant_dynamics(
+                    time_s,
                     augmented_state[:6],
                     actuator.actual_control,
                     self.vehicle,
-                    self.config.gravity_m_s2,
+                    self.config,
+                    self.disturbances,
                 )
                 return np.concatenate(
                     (dynamics.state_derivative, actuator.state_derivative)
@@ -396,7 +558,7 @@ class LiveSimulation:
                 self._reference_default,
             )
             next_control = evaluate_actuator_dynamics(
-                next_actuator_state, command, self.config
+                next_actuator_state, command, self.actuator_config
             ).actual_control.copy()
             sample = ReplaySample(
                 time_s=end_time_s,
@@ -522,17 +684,44 @@ def _state_error(
     return error
 
 
+def _controller_state_from_measurement(
+    controller: object,
+    measurement: SensorMeasurement,
+    config: SimulationConfig,
+) -> NDArray[np.float64]:
+    if isinstance(controller, (NonlinearMPCController, HybridNMPCController)):
+        return np.concatenate(
+            (measurement.physical_state, measurement.actuator_state)
+        )
+    if isinstance(controller, AugmentedLQRController):
+        return build_augmented_state(
+            measurement.physical_state, measurement.actuator_state, config
+        )
+    return measurement.physical_state
+
+
 def _control_at(
     augmented_state: NDArray[np.float64],
     reference_state: NDArray[np.float64],
     config: SimulationConfig,
+    measurement: SensorMeasurement | None = None,
 ) -> NDArray[np.float64]:
-    state = augmented_state[:6]
+    state = (
+        augmented_state[:6]
+        if measurement is None
+        else measurement.physical_state
+    )
     if config.controller is not None:
         controller_state = state
         if isinstance(config.controller, AugmentedLQRController):
             controller_state = build_augmented_state(
-                state, augmented_state[6:9], config
+                state,
+                (
+                    augmented_state[6:9]
+                    if measurement is None
+                    else measurement.actuator_state
+                ),
+                config,
             )
         command = np.asarray(
             config.controller.command(controller_state, reference_state), dtype=float
@@ -776,6 +965,11 @@ def run_simulation(
         if not np.isclose(config.controller.lqr.gravity_m_s2, config.gravity_m_s2):
             raise ValueError("Hybrid LQR controller and simulation gravity must match.")
 
+    actual_vehicle = _actual_vehicle_parameters(vehicle, config.model_mismatch)
+    actual_actuator_config = _actual_actuator_config(
+        config, config.model_mismatch
+    )
+    disturbances = DisturbanceProfile(config.disturbance_config)
     sample_count = int(np.floor(config.duration_s / config.output_step_s))
     sample_times = config.output_step_s * np.arange(sample_count + 1, dtype=float)
     if sample_times[-1] < config.duration_s:
@@ -793,7 +987,7 @@ def run_simulation(
         ],
         dtype=float,
     )
-    initial_clearance_m, _ = ground_contact_geometry(initial_state, vehicle)
+    initial_clearance_m, _ = ground_contact_geometry(initial_state, actual_vehicle)
     if initial_clearance_m < 0.0:
         initial_state[1] -= initial_clearance_m
     initial_actuators = np.array(
@@ -803,12 +997,18 @@ def run_simulation(
                 config.minimum_thrust_n,
                 config.maximum_thrust_n,
             ),
-            0.0,
+            np.clip(
+                0.0,
+                config.minimum_gimbal_angle_rad,
+                config.maximum_gimbal_angle_rad,
+            ),
             0.0,
         ],
         dtype=float,
     )
     initial_augmented_state = np.concatenate((initial_state, initial_actuators))
+    sensor_suite = SensorSuite(config.sensor_config)
+    estimator: ExtendedKalmanFilter | None = None
 
     def derivative(
         time_s: float, augmented_state: NDArray[np.float64]
@@ -816,15 +1016,24 @@ def run_simulation(
         reference = evaluate_reference(
             config.reference_trajectory, time_s, reference_default
         )
-        command = _control_at(augmented_state, reference, config)
-        actuator_evaluation = evaluate_actuator_dynamics(
-            augmented_state[6:9], command, config
+        measurement = (
+            sensor_suite.measure(
+                time_s, augmented_state[:6], augmented_state[6:9]
+            )
+            if config.controller is not None
+            else None
         )
-        dynamics = evaluate_dynamics(
+        command = _control_at(augmented_state, reference, config, measurement)
+        actuator_evaluation = evaluate_actuator_dynamics(
+            augmented_state[6:9], command, actual_actuator_config
+        )
+        dynamics, _ = _plant_dynamics(
+            time_s,
             augmented_state[:6],
             actuator_evaluation.actual_control,
-            vehicle,
-            config.gravity_m_s2,
+            actual_vehicle,
+            config,
+            disturbances,
         )
         return np.concatenate(
             (dynamics.state_derivative, actuator_evaluation.state_derivative)
@@ -832,9 +1041,31 @@ def run_simulation(
 
     sampled_commands: NDArray[np.float64] | None = None
     sampled_modes: NDArray[np.str_] | None = None
-    if isinstance(
+    sampled_measurements = np.empty((sample_times.size, 6), dtype=float)
+    sampled_actuator_measurements = np.empty((sample_times.size, 3), dtype=float)
+    measurement_history: list[SensorMeasurement | None] = [
+        None for _ in range(sample_times.size)
+    ]
+    estimated_states: NDArray[np.float64] | None = (
+        np.empty((sample_times.size, 6), dtype=float)
+        if config.estimator_config.enabled
+        else None
+    )
+    estimated_actuator_states: NDArray[np.float64] | None = (
+        np.empty((sample_times.size, 3), dtype=float)
+        if config.estimator_config.enabled
+        else None
+    )
+    sampled_controller = isinstance(
         config.controller, (NonlinearMPCController, HybridNMPCController)
-    ):
+    ) or (
+        config.controller is not None
+        and (
+            not config.sensor_config.is_ideal
+            or config.estimator_config.enabled
+        )
+    )
+    if sampled_controller:
         # NMPC is evaluated at a fixed control period and held between updates.
         # This preserves its sampled-data design and avoids optimizing at every
         # internal adaptive ODE solver stage.
@@ -844,24 +1075,66 @@ def run_simulation(
         current_state = initial_augmented_state.copy()
         sample_cursor = 1
         current_time = 0.0
+        applied_command: NDArray[np.float64] | None = None
         sampled_modes = np.empty(sample_times.size, dtype="U4")
+        initial_measurement = sensor_suite.measure(
+            0.0, current_state[:6], current_state[6:9]
+        )
+        measurement_history[0] = initial_measurement
+        sampled_measurements[0] = initial_measurement.physical_state
+        sampled_actuator_measurements[0] = initial_measurement.actuator_state
+        if config.estimator_config.enabled:
+            estimator = ExtendedKalmanFilter(
+                vehicle,
+                config,
+                config.estimator_config,
+                initial_measurement,
+            )
+            assert estimated_states is not None
+            assert estimated_actuator_states is not None
+            estimated_states[0] = estimator.state[:6]
+            estimated_actuator_states[0] = estimator.state[6:9]
+            initial_measurement = SensorMeasurement(
+                estimator.state[:6].copy(),
+                estimator.state[6:9].copy(),
+                initial_measurement.physical_sample_time_s,
+                initial_measurement.actuator_sample_time_s,
+            )
         first_reference = evaluate_reference(
             config.reference_trajectory, 0.0, reference_default
         )
-        first_augmented_state = build_augmented_state(
-            current_state[:6], current_state[6:9], config
+        first_controller_state = _controller_state_from_measurement(
+            config.controller, initial_measurement, config
         )
         if isinstance(config.controller, HybridNMPCController):
             sampled_commands[0], sampled_modes[0] = config.controller.update(
-                0.0, first_augmented_state, first_reference
+                0.0, first_controller_state, first_reference
             )
-        else:
+        elif isinstance(config.controller, NonlinearMPCController):
             sampled_commands[0] = config.controller.command(
-                first_augmented_state, first_reference
+                first_controller_state, first_reference
             )
             sampled_modes[0] = "NMPC"
+        else:
+            sampled_commands[0] = _control_at(
+                current_state,
+                first_reference,
+                config,
+                initial_measurement,
+            )
+            sampled_modes[0] = (
+                "LQR"
+                if isinstance(
+                    config.controller, (LQRController, AugmentedLQRController)
+                )
+                else "NMPC"
+            )
         while current_time < config.duration_s - 1e-12:
-            control_period_s = config.controller.control_period_s
+            control_period_s = config.output_step_s
+            if isinstance(
+                config.controller, (NonlinearMPCController, HybridNMPCController)
+            ):
+                control_period_s = config.controller.control_period_s
             if (
                 isinstance(config.controller, HybridNMPCController)
                 and config.controller.active_controller == "LQR"
@@ -878,31 +1151,51 @@ def run_simulation(
                 reference = evaluate_reference(
                     config.reference_trajectory, current_time, reference_default
                 )
-                augmented_state = build_augmented_state(
-                    current_state[:6], current_state[6:9], config
+                measurement = sensor_suite.measure(
+                    current_time, current_state[:6], current_state[6:9]
+                )
+                if estimator is not None:
+                    estimate, estimated_actuators = estimator.update(
+                        current_time, measurement, applied_command
+                    )
+                    measurement = SensorMeasurement(
+                        estimate,
+                        estimated_actuators,
+                        measurement.physical_sample_time_s,
+                        measurement.actuator_sample_time_s,
+                    )
+                controller_state = _controller_state_from_measurement(
+                    config.controller, measurement, config
                 )
                 if isinstance(config.controller, HybridNMPCController):
                     held_command, held_mode = config.controller.update(
-                        current_time, augmented_state, reference
+                        current_time, controller_state, reference
                     )
-                else:
+                elif isinstance(config.controller, NonlinearMPCController):
                     held_command = config.controller.command(
-                        augmented_state, reference
+                        controller_state, reference
                     )
                     held_mode = "NMPC"
+                else:
+                    held_command = _control_at(
+                        current_state, reference, config, measurement
+                    )
+                    held_mode = "LQR"
+            applied_command = held_command.copy()
 
             def held_derivative(
                 time_s: float, augmented_state: NDArray[np.float64]
             ) -> NDArray[np.float64]:
-                _ = time_s
                 actuator_evaluation = evaluate_actuator_dynamics(
-                    augmented_state[6:9], held_command, config
+                    augmented_state[6:9], held_command, actual_actuator_config
                 )
-                dynamics = evaluate_dynamics(
+                dynamics, _ = _plant_dynamics(
+                    time_s,
                     augmented_state[:6],
                     actuator_evaluation.actual_control,
-                    vehicle,
-                    config.gravity_m_s2,
+                    actual_vehicle,
+                    config,
+                    disturbances,
                 )
                 return np.concatenate(
                     (dynamics.state_derivative, actuator_evaluation.state_derivative)
@@ -925,15 +1218,32 @@ def run_simulation(
                 current_state,
                 interval_samples,
                 held_derivative,
-                vehicle,
+                actual_vehicle,
                 config,
             )
             current_state = integrated_states[-1].copy()
             for sample_time in interval_samples:
                 state_index = int(np.searchsorted(integrated_times, sample_time))
-                augmented_history[sample_cursor] = integrated_states[state_index]
+                sampled_state = integrated_states[state_index]
+                augmented_history[sample_cursor] = sampled_state
                 sampled_commands[sample_cursor] = held_command
                 sampled_modes[sample_cursor] = held_mode
+                measurement = sensor_suite.measure(
+                    float(sample_time), sampled_state[:6], sampled_state[6:9]
+                )
+                measurement_history[sample_cursor] = measurement
+                sampled_measurements[sample_cursor] = measurement.physical_state
+                sampled_actuator_measurements[sample_cursor] = (
+                    measurement.actuator_state
+                )
+                if estimator is not None:
+                    estimate, estimated_actuators = estimator.update(
+                        float(sample_time), measurement, held_command
+                    )
+                    assert estimated_states is not None
+                    assert estimated_actuator_states is not None
+                    estimated_states[sample_cursor] = estimate
+                    estimated_actuator_states[sample_cursor] = estimated_actuators
                 sample_cursor += 1
             current_time = end_time
         if sample_cursor != sample_times.size:
@@ -947,13 +1257,47 @@ def run_simulation(
             initial_augmented_state,
             sample_times[1:],
             derivative,
-            vehicle,
+            actual_vehicle,
             config,
         )
         solution_t = np.concatenate(([0.0], integrated_times))
         solution_y = np.column_stack(
             (initial_augmented_state, integrated_states.T)
         )
+        for index, time_s in enumerate(solution_t):
+            measurement = sensor_suite.measure(
+                float(time_s), solution_y[:6, index], solution_y[6:9, index]
+            )
+            measurement_history[index] = measurement
+            sampled_measurements[index] = measurement.physical_state
+            sampled_actuator_measurements[index] = measurement.actuator_state
+
+    if estimator is None and config.estimator_config.enabled:
+        initial_measurement = measurement_history[0]
+        if initial_measurement is None:
+            raise RuntimeError("Initial sensor measurement is unavailable.")
+        estimator = ExtendedKalmanFilter(
+            vehicle,
+            config,
+            config.estimator_config,
+            initial_measurement,
+        )
+        assert estimated_states is not None
+        assert estimated_actuator_states is not None
+        estimated_states[0] = estimator.state[:6]
+        estimated_actuator_states[0] = estimator.state[6:9]
+        command = np.array(
+            [config.thrust_magnitude_n, config.gimbal_angle_rad], dtype=float
+        )
+        for index in range(1, solution_t.size):
+            measurement = measurement_history[index]
+            if measurement is None:
+                raise RuntimeError("Sensor measurement history is incomplete.")
+            estimate, estimated_actuators = estimator.update(
+                float(solution_t[index]), measurement, command
+            )
+            estimated_states[index] = estimate
+            estimated_actuator_states[index] = estimated_actuators
 
     states = solution_y[:6].T
     reference_states = np.vstack(
@@ -975,13 +1319,14 @@ def run_simulation(
                     solution_y[:, index],
                     reference_states[index],
                     config,
+                    measurement_history[index],
                 )
                 for index in range(solution_t.size)
             ]
         )
     actuator_evaluations = [
         evaluate_actuator_dynamics(
-            solution_y[6:9, index], commands[index], config
+            solution_y[6:9, index], commands[index], actual_actuator_config
         )
         for index in range(solution_t.size)
     ]
@@ -1006,10 +1351,24 @@ def run_simulation(
         nominal_control = np.array([vehicle.mass_kg * config.gravity_m_s2, 0.0])
         diagnostics = None
     deviations = controls - nominal_control
-    dynamics = [
-        evaluate_dynamics(state, control, vehicle, config.gravity_m_s2)
-        for state, control in zip(states, controls)
+    plant_evaluations = [
+        _plant_dynamics(
+            float(time_s),
+            state,
+            control,
+            actual_vehicle,
+            config,
+            disturbances,
+        )
+        for time_s, state, control in zip(solution_t, states, controls)
     ]
+    dynamics = [evaluation[0] for evaluation in plant_evaluations]
+    disturbance_forces = np.vstack(
+        [evaluation[1].force_world_n for evaluation in plant_evaluations]
+    )
+    disturbance_torques = np.array(
+        [evaluation[1].torque_nm for evaluation in plant_evaluations], dtype=float
+    )
     net_forces = np.vstack(
         [evaluation.net_force_world_n for evaluation in dynamics]
     )
@@ -1017,16 +1376,16 @@ def run_simulation(
         [evaluation.net_torque_nm for evaluation in dynamics], dtype=float
     )
     for index, (state, evaluation) in enumerate(zip(states, dynamics)):
-        clearance_m, contact_offset = ground_contact_geometry(state, vehicle)
+        clearance_m, contact_offset = ground_contact_geometry(state, actual_vehicle)
         normal_velocity_m_s = state[3] + contact_offset[0] * state[5]
         if abs(clearance_m) <= 1e-7 and abs(normal_velocity_m_s) <= 1e-6:
             reaction_n = ground_reaction_force_n(
-                state, evaluation.state_derivative, vehicle
+                state, evaluation.state_derivative, actual_vehicle
             )
             if reaction_n > 0.0:
                 net_forces[index, 1] += reaction_n
                 force_offset = ground_force_contact_offset(
-                    state, evaluation.state_derivative, vehicle
+                    state, evaluation.state_derivative, actual_vehicle
                 )
                 net_torques[index] += force_offset[0] * reaction_n
 
@@ -1045,4 +1404,18 @@ def run_simulation(
         diagnostics=diagnostics,
         actuator_state=solution_y[6:9].T.copy(),
         controller_mode=sampled_modes,
+        measured_state=sampled_measurements.copy(),
+        measured_actuator_state=sampled_actuator_measurements.copy(),
+        estimated_state=(
+            None if estimated_states is None else estimated_states.copy()
+        ),
+        estimated_actuator_state=(
+            None
+            if estimated_actuator_states is None
+            else estimated_actuator_states.copy()
+        ),
+        disturbance_force_world_n=disturbance_forces,
+        disturbance_torque_nm=disturbance_torques,
+        nominal_vehicle_parameters=vehicle,
+        actual_vehicle_parameters=actual_vehicle,
     )

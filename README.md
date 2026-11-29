@@ -22,10 +22,11 @@ The program runs an NMPC simulation, prints operating-point diagnostics, and
 opens state, trajectory, and control plots followed by the existing
 30-frame-per-second playback. Each run also writes a timestamped CSV to
 `simulation_data/`. Its
-commented header lists the desired-state, initial-state, and actuator settings
-from `main.py`, followed by time and all six physical state fields sampled at
-30 Hz. Simulation-generated CSVs also append actual thrust, actual gimbal
-angle, and gimbal angular velocity. For tests:
+commented header lists the desired-state, initial-state, actuator settings,
+and selected imperfection profile from `main.py`. Data is sampled at 30 Hz
+and includes ground truth, actual actuator outputs, controller commands,
+measurements, estimates, and disturbance loads when available. The control
+plot overlays commanded and actual gimbal angle. For tests:
 
 ```powershell
 python -m unittest discover -s tests -v
@@ -34,13 +35,20 @@ python -m unittest discover -s tests -v
 ## Project structure
 
 - `main.py` configures and runs the NMPC simulation, plots, CSV export, and
-  playback.
+  playback using the mild imperfection profile by default.
 - `parameters.py` defines SI-unit vehicle properties, initial conditions, and
   simulation inputs.
 - `controller.py` defines angle wrapping and the state-feedback controller
   protocol.
 - `actuators.py` shares actuator response equations between simulation and
   control analysis.
+- `sensors.py` generates independently configured, reproducible measurements
+  for position, velocity, attitude, gyroscope, thrust, and gimbal encoder
+  channels.
+- `estimator.py` provides an optional extended Kalman filter over physical
+  state, actuator state, and gyroscope bias.
+- `disturbances.py` supplies repeatable external-force and torque histories
+  to the physical equations of motion.
 - `physics.py` evaluates the controller-independent nonlinear model
   `xdot=f(x,u)`, forces, and torque.
 - `references.py` defines static reference states and time-varying reference
@@ -178,6 +186,59 @@ lag set by `gimbal_actuator_lag_s`, capped at
 `maximum_gimbal_angular_velocity_rad_s` and
 `maximum_gimbal_angular_acceleration_rad_s2`. A zero lag disables that lag;
 infinite maximum rate or acceleration disables the corresponding limit.
+`minimum_gimbal_angle_rad` and `maximum_gimbal_angle_rad` set physical hard
+stops. `gimbal_position_resolution_rad` rounds the commanded angle to the
+actuator's angular positioning increment, while `gimbal_deadband_rad` ignores
+commands whose magnitude is smaller than the configured neutral deadband.
+These settings are independent and default to no quantization, no deadband,
+and unbounded travel. They model command/positioning behavior, not random
+perturbations to the simulated angle. Actual gimbal motion remains determined
+by the configured lag, slew-rate, and acceleration dynamics.
+`SimulationConfig.sensor_config` separately configures each measurement
+channel's noise standard deviation, resolution, update frequency, and latency.
+Gyroscope bias and random-walk drift have independent settings; encoder and
+position channels use their own scales and rates. A fixed `random_seed` makes
+noise sequences repeatable. `SimulationResult.state` remains physical
+ground-truth history, while `measured_state` and `measured_actuator_state`
+record the sensor outputs supplied to feedback controllers.
+Set `SimulationConfig.estimator_config.enabled=True` to enable the EKF. Its
+nominal prediction combines the configured vehicle/actuator model with each
+new sensor sample; its covariance accounts for configured measurement noise,
+quantization, process noise, and gyro-bias drift. Controller estimates are
+available separately as `estimated_state` and `estimated_actuator_state`.
+The estimator is off by default, so ideal runs retain their original
+controller path and cost.
+`DisturbanceConfig` independently enables constant, periodic, and seeded
+stochastic world-frame forces and body torques. They are added to the physical
+equations (not to plotted positions). `ModelMismatchConfig` optionally changes
+the actual plant's mass, inertia, thrust effectiveness, COM location, and
+linear/angular damping while leaving the nominal `VehicleParameters` used for
+controller design unchanged. `SimulationResult` exposes disturbance histories
+and both nominal and actual vehicle parameters.
+Use `parameters.simulation_profile("ideal"|"mild"|"moderate"|"strong")` to
+start from repeatable presets; all actuator, sensor, estimator, disturbance,
+and mismatch settings can be overridden independently. The presets are
+experiment starting points, not claims that one strength is universally more
+realistic.
+
+Imperfection settings use SI units:
+
+- Gimbal resolution/deadband/stops are radians; actuator lag is seconds;
+  angular rate and acceleration limits are rad/s and rad/s². The corresponding
+  optional `ModelMismatchConfig.actual_*` actuator values override the
+  controller's nominal actuator model only in the physical simulation.
+- Sensor noise standard deviations and quantization steps use each channel's
+  measurement units (m, m/s, rad, rad/s, or N). Update frequencies are Hz and
+  latency is seconds. Gyroscope bias is rad/s; its drift standard deviation is
+  rad/s/√s. Seeds are non-negative integers.
+- Disturbance forces and their standard deviations are N in world `(x,z)`;
+  torques are N·m; periodic force/torque periods are seconds, and stochastic
+  update frequency is Hz.
+- Mass, inertia, and thrust scales are dimensionless multipliers. COM offsets
+  are body-frame metres; translational and rotational damping are N·s/m and
+  N·m·s/rad. These actual-plant changes do not alter the nominal vehicle used
+  to design controllers.
+
 Defaults preserve the previous ideal-actuator behavior. Actuator saturation is
 not part of the Riccati design and removes the standard unconstrained LQR
 guarantee. Thrust is never replaced with an independent vertical/horizontal

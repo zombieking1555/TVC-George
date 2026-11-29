@@ -40,6 +40,10 @@ def actuator_configuration_signature(config: SimulationConfig) -> tuple[float, .
         config.gimbal_actuator_lag_s,
         config.maximum_gimbal_angular_velocity_rad_s,
         config.maximum_gimbal_angular_acceleration_rad_s2,
+        config.gimbal_position_resolution_rad,
+        config.gimbal_deadband_rad,
+        config.minimum_gimbal_angle_rad,
+        config.maximum_gimbal_angle_rad,
     )
 
 
@@ -105,6 +109,23 @@ def evaluate_actuator_dynamics(
     desired[0] = np.clip(
         desired[0], config.minimum_thrust_n, config.maximum_thrust_n
     )
+    desired[1] = np.clip(
+        desired[1],
+        config.minimum_gimbal_angle_rad,
+        config.maximum_gimbal_angle_rad,
+    )
+    if config.gimbal_deadband_rad > 0.0 and abs(desired[1]) < config.gimbal_deadband_rad:
+        desired[1] = 0.0
+    if config.gimbal_position_resolution_rad > 0.0:
+        desired[1] = (
+            np.round(desired[1] / config.gimbal_position_resolution_rad)
+            * config.gimbal_position_resolution_rad
+        )
+        desired[1] = np.clip(
+            desired[1],
+            config.minimum_gimbal_angle_rad,
+            config.maximum_gimbal_angle_rad,
+        )
     thrust_state, gimbal_state, gimbal_velocity_state = state
     thrust = (
         desired[0]
@@ -132,7 +153,13 @@ def evaluate_actuator_dynamics(
         gimbal_rate = 0.0
         gimbal_acceleration = 0.0
     else:
-        gimbal = gimbal_state
+        gimbal = float(
+            np.clip(
+                gimbal_state,
+                config.minimum_gimbal_angle_rad,
+                config.maximum_gimbal_angle_rad,
+            )
+        )
         gimbal_error = desired[1] - gimbal
         if config.gimbal_actuator_lag_s == 0.0:
             if np.isfinite(config.maximum_gimbal_angular_velocity_rad_s):
@@ -167,30 +194,72 @@ def evaluate_actuator_dynamics(
                     config.maximum_gimbal_angular_velocity_rad_s,
                 )
             )
+            if (
+                gimbal <= config.minimum_gimbal_angle_rad
+                and gimbal_rate < 0.0
+            ) or (
+                gimbal >= config.maximum_gimbal_angle_rad
+                and gimbal_rate > 0.0
+            ):
+                gimbal_rate = 0.0
             direction_to_target = np.sign(gimbal_error)
             velocity_toward_target = gimbal_rate * direction_to_target
+            braking_acceleration = (
+                config.maximum_gimbal_angular_acceleration_rad_s2
+            )
             stopping_speed = np.sqrt(
-                2.0
-                * config.maximum_gimbal_angular_acceleration_rad_s2
-                * abs(gimbal_error)
+                2.0 * braking_acceleration * abs(gimbal_error)
+            )
+            lag_compensated_stopping_speed = (
+                np.sqrt(
+                    (braking_acceleration * config.gimbal_actuator_lag_s) ** 2
+                    + 2.0 * braking_acceleration * abs(gimbal_error)
+                )
+                - braking_acceleration * config.gimbal_actuator_lag_s
+            )
+            # Cap the requested rate by the speed from which the actuator can
+            # stop inside the remaining angle. This gives the integrator a
+            # continuous target through the braking transition instead of a
+            # bang-bang acceleration switch at the stopping boundary.
+            if abs(requested_rate) > stopping_speed:
+                requested_rate = direction_to_target * stopping_speed
+            tracking_acceleration = (
+                0.0
+                if config.gimbal_actuator_lag_s == 0.0
+                else (requested_rate - gimbal_rate)
+                / config.gimbal_actuator_lag_s
             )
             if config.maximum_gimbal_angular_acceleration_rad_s2 == 0.0:
                 gimbal_acceleration = 0.0
             elif config.gimbal_actuator_lag_s == 0.0:
-                if velocity_toward_target > stopping_speed:
-                    gimbal_acceleration = (
-                        -direction_to_target
-                        * config.maximum_gimbal_angular_acceleration_rad_s2
-                    )
-                else:
-                    gimbal_acceleration = (
-                        np.sign(requested_rate - gimbal_rate)
-                        * config.maximum_gimbal_angular_acceleration_rad_s2
-                    )
-            else:
-                gimbal_acceleration = (
+                gimbal_acceleration = np.sign(
                     requested_rate - gimbal_rate
-                ) / config.gimbal_actuator_lag_s
+                ) * config.maximum_gimbal_angular_acceleration_rad_s2
+            else:
+                brake_blend = float(
+                    np.clip(
+                        (
+                            velocity_toward_target
+                            - lag_compensated_stopping_speed
+                        )
+                        / max(
+                            0.25
+                            * config.maximum_gimbal_angular_acceleration_rad_s2
+                            * config.gimbal_actuator_lag_s,
+                            1e-12,
+                        ),
+                        0.0,
+                        1.0,
+                    )
+                )
+                braking_acceleration_command = (
+                    -direction_to_target
+                    * config.maximum_gimbal_angular_acceleration_rad_s2
+                )
+                gimbal_acceleration = (
+                    (1.0 - brake_blend) * tracking_acceleration
+                    + brake_blend * braking_acceleration_command
+                )
             gimbal_acceleration = float(
                 np.clip(
                     gimbal_acceleration,

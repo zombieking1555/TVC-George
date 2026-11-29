@@ -1,6 +1,6 @@
 """Configurable SI-unit parameters for the planar vehicle model."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import NDArray
@@ -61,6 +61,271 @@ class VehicleParameters:
 
 
 @dataclass(frozen=True)
+class SensorConfig:
+    """Noise, resolution, update rate, and latency for sensor channels."""
+
+    position_noise_std_m: tuple[float, float] = (0.0, 0.0)
+    position_resolution_m: tuple[float, float] = (0.0, 0.0)
+    position_update_frequency_hz: float = np.inf
+    position_latency_s: float = 0.0
+    velocity_noise_std_m_s: tuple[float, float] = (0.0, 0.0)
+    velocity_resolution_m_s: tuple[float, float] = (0.0, 0.0)
+    velocity_update_frequency_hz: float = np.inf
+    velocity_latency_s: float = 0.0
+    attitude_noise_std_rad: float = 0.0
+    attitude_resolution_rad: float = 0.0
+    attitude_update_frequency_hz: float = np.inf
+    attitude_latency_s: float = 0.0
+    gyro_noise_std_rad_s: float = 0.0
+    gyro_bias_rad_s: float = 0.0
+    gyro_bias_drift_std_rad_s_sqrt_s: float = 0.0
+    gyro_update_frequency_hz: float = np.inf
+    gyro_latency_s: float = 0.0
+    thrust_encoder_noise_std_n: float = 0.0
+    thrust_encoder_resolution_n: float = 0.0
+    thrust_encoder_update_frequency_hz: float = np.inf
+    thrust_encoder_latency_s: float = 0.0
+    gimbal_encoder_noise_std_rad: float = 0.0
+    gimbal_encoder_resolution_rad: float = 0.0
+    gimbal_encoder_update_frequency_hz: float = np.inf
+    gimbal_encoder_latency_s: float = 0.0
+    gimbal_rate_encoder_noise_std_rad_s: float = 0.0
+    gimbal_rate_encoder_update_frequency_hz: float = np.inf
+    gimbal_rate_encoder_latency_s: float = 0.0
+    random_seed: int = 0
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("position_noise_std_m", self.position_noise_std_m),
+            ("position_resolution_m", self.position_resolution_m),
+            ("velocity_noise_std_m_s", self.velocity_noise_std_m_s),
+            ("velocity_resolution_m_s", self.velocity_resolution_m_s),
+        ):
+            vector = _vector2(value, name)
+            if np.any(vector < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
+        for name, value in (
+            ("attitude_noise_std_rad", self.attitude_noise_std_rad),
+            ("attitude_resolution_rad", self.attitude_resolution_rad),
+            ("gyro_noise_std_rad_s", self.gyro_noise_std_rad_s),
+            ("gyro_bias_drift_std_rad_s_sqrt_s", self.gyro_bias_drift_std_rad_s_sqrt_s),
+            ("thrust_encoder_noise_std_n", self.thrust_encoder_noise_std_n),
+            ("thrust_encoder_resolution_n", self.thrust_encoder_resolution_n),
+            ("gimbal_encoder_noise_std_rad", self.gimbal_encoder_noise_std_rad),
+            ("gimbal_encoder_resolution_rad", self.gimbal_encoder_resolution_rad),
+            ("gimbal_rate_encoder_noise_std_rad_s", self.gimbal_rate_encoder_noise_std_rad_s),
+        ):
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative.")
+        if not np.isfinite(self.gyro_bias_rad_s):
+            raise ValueError("gyro_bias_rad_s must be finite.")
+        for name, value in (
+            ("position_update_frequency_hz", self.position_update_frequency_hz),
+            ("velocity_update_frequency_hz", self.velocity_update_frequency_hz),
+            ("attitude_update_frequency_hz", self.attitude_update_frequency_hz),
+            ("gyro_update_frequency_hz", self.gyro_update_frequency_hz),
+            ("thrust_encoder_update_frequency_hz", self.thrust_encoder_update_frequency_hz),
+            ("gimbal_encoder_update_frequency_hz", self.gimbal_encoder_update_frequency_hz),
+            ("gimbal_rate_encoder_update_frequency_hz", self.gimbal_rate_encoder_update_frequency_hz),
+        ):
+            if np.isnan(value) or value <= 0.0:
+                raise ValueError(f"{name} must be positive.")
+        for name, value in (
+            ("position_latency_s", self.position_latency_s),
+            ("velocity_latency_s", self.velocity_latency_s),
+            ("attitude_latency_s", self.attitude_latency_s),
+            ("gyro_latency_s", self.gyro_latency_s),
+            ("thrust_encoder_latency_s", self.thrust_encoder_latency_s),
+            ("gimbal_encoder_latency_s", self.gimbal_encoder_latency_s),
+            ("gimbal_rate_encoder_latency_s", self.gimbal_rate_encoder_latency_s),
+        ):
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative.")
+        if not isinstance(self.random_seed, int) or self.random_seed < 0:
+            raise ValueError("random_seed must be a non-negative integer.")
+
+    @property
+    def is_ideal(self) -> bool:
+        """Whether every channel reports perfect, immediate measurements."""
+        return (
+            all(value == 0.0 for value in self.position_noise_std_m)
+            and all(value == 0.0 for value in self.position_resolution_m)
+            and np.isinf(self.position_update_frequency_hz)
+            and self.position_latency_s == 0.0
+            and all(value == 0.0 for value in self.velocity_noise_std_m_s)
+            and all(value == 0.0 for value in self.velocity_resolution_m_s)
+            and np.isinf(self.velocity_update_frequency_hz)
+            and self.velocity_latency_s == 0.0
+            and self.attitude_noise_std_rad == 0.0
+            and self.attitude_resolution_rad == 0.0
+            and np.isinf(self.attitude_update_frequency_hz)
+            and self.attitude_latency_s == 0.0
+            and self.gyro_noise_std_rad_s == 0.0
+            and self.gyro_bias_rad_s == 0.0
+            and self.gyro_bias_drift_std_rad_s_sqrt_s == 0.0
+            and np.isinf(self.gyro_update_frequency_hz)
+            and self.gyro_latency_s == 0.0
+            and self.thrust_encoder_noise_std_n == 0.0
+            and self.thrust_encoder_resolution_n == 0.0
+            and np.isinf(self.thrust_encoder_update_frequency_hz)
+            and self.thrust_encoder_latency_s == 0.0
+            and self.gimbal_encoder_noise_std_rad == 0.0
+            and self.gimbal_encoder_resolution_rad == 0.0
+            and np.isinf(self.gimbal_encoder_update_frequency_hz)
+            and self.gimbal_encoder_latency_s == 0.0
+            and self.gimbal_rate_encoder_noise_std_rad_s == 0.0
+            and np.isinf(self.gimbal_rate_encoder_update_frequency_hz)
+            and self.gimbal_rate_encoder_latency_s == 0.0
+        )
+
+
+@dataclass(frozen=True)
+class EstimatorConfig:
+    """Discrete EKF tuning for [vehicle, actuators, gyro bias] state."""
+
+    enabled: bool = False
+    process_noise_std: tuple[float, ...] = (
+        0.02,
+        0.02,
+        0.10,
+        0.10,
+        0.01,
+        0.05,
+        0.05,
+        0.01,
+        0.05,
+        0.002,
+    )
+    initial_state_std: tuple[float, ...] = (
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.2,
+        0.3,
+        1.0,
+        0.1,
+        0.3,
+        0.05,
+    )
+
+    def __post_init__(self) -> None:
+        process = np.asarray(self.process_noise_std, dtype=float)
+        initial = np.asarray(self.initial_state_std, dtype=float)
+        if process.shape != (10,) or not np.all(np.isfinite(process)) or np.any(process < 0.0):
+            raise ValueError("process_noise_std must contain ten finite non-negative values.")
+        if initial.shape != (10,) or not np.all(np.isfinite(initial)) or np.any(initial <= 0.0):
+            raise ValueError("initial_state_std must contain ten finite positive values.")
+
+
+@dataclass(frozen=True)
+class DisturbanceConfig:
+    """External world-frame forces and body torque applied by the plant."""
+
+    enabled: bool = False
+    constant_force_world_n: tuple[float, float] = (0.0, 0.0)
+    periodic_force_amplitude_world_n: tuple[float, float] = (0.0, 0.0)
+    periodic_force_period_s: float = 10.0
+    constant_torque_nm: float = 0.0
+    periodic_torque_amplitude_nm: float = 0.0
+    periodic_torque_period_s: float = 10.0
+    stochastic_force_std_n: tuple[float, float] = (0.0, 0.0)
+    stochastic_torque_std_nm: float = 0.0
+    stochastic_update_frequency_hz: float = 10.0
+    random_seed: int = 0
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("constant_force_world_n", self.constant_force_world_n),
+            ("periodic_force_amplitude_world_n", self.periodic_force_amplitude_world_n),
+            ("stochastic_force_std_n", self.stochastic_force_std_n),
+        ):
+            vector = _vector2(value, name)
+            if name == "stochastic_force_std_n" and np.any(vector < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
+        for name, value in (
+            ("periodic_force_period_s", self.periodic_force_period_s),
+            ("periodic_torque_period_s", self.periodic_torque_period_s),
+            ("stochastic_update_frequency_hz", self.stochastic_update_frequency_hz),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive.")
+        for name, value in (
+            ("constant_torque_nm", self.constant_torque_nm),
+            ("periodic_torque_amplitude_nm", self.periodic_torque_amplitude_nm),
+            ("stochastic_torque_std_nm", self.stochastic_torque_std_nm),
+        ):
+            if not np.isfinite(value) or (
+                name == "stochastic_torque_std_nm" and value < 0.0
+            ):
+                expectation = (
+                    "finite and non-negative"
+                    if name == "stochastic_torque_std_nm"
+                    else "finite"
+                )
+                raise ValueError(f"{name} must be {expectation}.")
+        if not isinstance(self.random_seed, int) or self.random_seed < 0:
+            raise ValueError("random_seed must be a non-negative integer.")
+
+
+@dataclass(frozen=True)
+class ModelMismatchConfig:
+    """Actual-plant offsets from the nominal parameters used by controllers."""
+
+    enabled: bool = False
+    mass_scale: float = 1.0
+    inertia_scale: float = 1.0
+    thrust_scale: float = 1.0
+    center_of_mass_offset_body_m: tuple[float, float] = (0.0, 0.0)
+    translational_damping_n_s_m: float = 0.0
+    rotational_damping_nm_s_rad: float = 0.0
+    actual_gimbal_actuator_lag_s: float | None = None
+    actual_thrust_response_lag_s: float | None = None
+    actual_maximum_gimbal_angular_velocity_rad_s: float | None = None
+    actual_maximum_gimbal_angular_acceleration_rad_s2: float | None = None
+    actual_gimbal_position_resolution_rad: float | None = None
+    actual_gimbal_deadband_rad: float | None = None
+
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.mass_scale) or self.mass_scale <= 0.0:
+            raise ValueError("mass_scale must be finite and positive.")
+        if not np.isfinite(self.inertia_scale) or self.inertia_scale <= 0.0:
+            raise ValueError("inertia_scale must be finite and positive.")
+        if not np.isfinite(self.thrust_scale) or self.thrust_scale <= 0.0:
+            raise ValueError("thrust_scale must be finite and positive.")
+        _vector2(self.center_of_mass_offset_body_m, "center_of_mass_offset_body_m")
+        for name, value in (
+            ("translational_damping_n_s_m", self.translational_damping_n_s_m),
+            ("rotational_damping_nm_s_rad", self.rotational_damping_nm_s_rad),
+        ):
+            if not np.isfinite(value) or value < 0.0:
+                raise ValueError(f"{name} must be finite and non-negative.")
+        for name, value in (
+            ("actual_gimbal_actuator_lag_s", self.actual_gimbal_actuator_lag_s),
+            ("actual_thrust_response_lag_s", self.actual_thrust_response_lag_s),
+            (
+                "actual_gimbal_position_resolution_rad",
+                self.actual_gimbal_position_resolution_rad,
+            ),
+            ("actual_gimbal_deadband_rad", self.actual_gimbal_deadband_rad),
+        ):
+            if value is not None and (not np.isfinite(value) or value < 0.0):
+                raise ValueError(f"{name} must be finite and non-negative.")
+        for name, value in (
+            (
+                "actual_maximum_gimbal_angular_velocity_rad_s",
+                self.actual_maximum_gimbal_angular_velocity_rad_s,
+            ),
+            (
+                "actual_maximum_gimbal_angular_acceleration_rad_s2",
+                self.actual_maximum_gimbal_angular_acceleration_rad_s2,
+            ),
+        ):
+            if value is not None and (np.isnan(value) or value < 0.0):
+                raise ValueError(f"{name} must be non-negative.")
+
+
+@dataclass(frozen=True)
 class SimulationConfig:
     """Initial conditions, propulsion input, optional state feedback, and solver settings."""
 
@@ -83,6 +348,14 @@ class SimulationConfig:
     gimbal_actuator_lag_s: float = 0.0
     thrust_response_lag_s: float = 0.0
     maximum_gimbal_angular_acceleration_rad_s2: float = np.inf
+    gimbal_position_resolution_rad: float = 0.0
+    gimbal_deadband_rad: float = 0.0
+    minimum_gimbal_angle_rad: float = -np.inf
+    maximum_gimbal_angle_rad: float = np.inf
+    sensor_config: SensorConfig = field(default_factory=SensorConfig)
+    estimator_config: EstimatorConfig = field(default_factory=EstimatorConfig)
+    disturbance_config: DisturbanceConfig = field(default_factory=DisturbanceConfig)
+    model_mismatch: ModelMismatchConfig = field(default_factory=ModelMismatchConfig)
 
     def __post_init__(self) -> None:
         positive_values = {
@@ -122,9 +395,19 @@ class SimulationConfig:
         for name, value in (
             ("gimbal_actuator_lag_s", self.gimbal_actuator_lag_s),
             ("thrust_response_lag_s", self.thrust_response_lag_s),
+            ("gimbal_position_resolution_rad", self.gimbal_position_resolution_rad),
+            ("gimbal_deadband_rad", self.gimbal_deadband_rad),
         ):
             if not np.isfinite(value) or value < 0.0:
                 raise ValueError(f"{name} must be finite and non-negative.")
+        if (
+            np.isnan(self.minimum_gimbal_angle_rad)
+            or np.isnan(self.maximum_gimbal_angle_rad)
+            or self.minimum_gimbal_angle_rad > self.maximum_gimbal_angle_rad
+        ):
+            raise ValueError(
+                "Gimbal angle limits must be ordered and cannot be NaN."
+            )
         if not np.isfinite(self.gravity_m_s2) or self.gravity_m_s2 < 0:
             raise ValueError("gravity_m_s2 must be finite and non-negative.")
         if self.reference_trajectory is not None and not callable(self.reference_trajectory):
@@ -138,3 +421,195 @@ class SimulationConfig:
             raise ValueError("Initial angles, angular velocity, and gimbal angle must be finite.")
         _vector2(self.initial_position_world_m, "initial_position_world_m")
         _vector2(self.initial_velocity_world_m_s, "initial_velocity_world_m_s")
+
+
+def simulation_profile(name: str, **overrides: object) -> SimulationConfig:
+    """Create ideal, mild, moderate, or strong repeatable simulation settings."""
+    profiles = {
+        "ideal": {},
+        "mild": {
+            "gimbal_actuator_lag_s": 0.05,
+            "thrust_response_lag_s": 0.10,
+            "maximum_gimbal_angular_velocity_rad_s": 2.6,
+            "maximum_gimbal_angular_acceleration_rad_s2": 12.5,
+            "minimum_gimbal_angle_rad": -np.deg2rad(15.0),
+            "maximum_gimbal_angle_rad": np.deg2rad(15.0),
+            "sensor_config": SensorConfig(
+                position_noise_std_m=(0.01, 0.01),
+                position_update_frequency_hz=20.0,
+                position_latency_s=0.025,
+                velocity_noise_std_m_s=(0.02, 0.02),
+                velocity_update_frequency_hz=20.0,
+                velocity_latency_s=0.025,
+                attitude_noise_std_rad=np.deg2rad(0.3),
+                attitude_update_frequency_hz=50.0,
+                attitude_latency_s=0.01,
+                gyro_noise_std_rad_s=0.01,
+                gyro_bias_rad_s=0.005,
+                gyro_bias_drift_std_rad_s_sqrt_s=0.0005,
+                gyro_update_frequency_hz=100.0,
+                gyro_latency_s=0.005,
+                thrust_encoder_noise_std_n=0.03,
+                gimbal_encoder_noise_std_rad=np.deg2rad(0.08),
+                gimbal_encoder_update_frequency_hz=100.0,
+                gimbal_encoder_latency_s=0.005,
+                gimbal_rate_encoder_noise_std_rad_s=0.02,
+                gimbal_rate_encoder_update_frequency_hz=100.0,
+                random_seed=81,
+            ),
+            "estimator_config": EstimatorConfig(enabled=True),
+            "disturbance_config": DisturbanceConfig(
+                enabled=True,
+                constant_force_world_n=(0.05, -0.03),
+                periodic_force_amplitude_world_n=(0.1, 0.1),
+                periodic_force_period_s=8.0,
+                constant_torque_nm=0.005,
+                periodic_torque_amplitude_nm=0.01,
+                periodic_torque_period_s=6.0,
+                stochastic_force_std_n=(0.02, 0.02),
+                stochastic_torque_std_nm=0.003,
+                stochastic_update_frequency_hz=20.0,
+                random_seed=314,
+            ),
+            "model_mismatch": ModelMismatchConfig(
+                enabled=True,
+                mass_scale=1.02,
+                inertia_scale=1.04,
+                thrust_scale=0.99,
+                center_of_mass_offset_body_m=(0.002, 0.0),
+                translational_damping_n_s_m=0.02,
+                rotational_damping_nm_s_rad=0.001,
+                actual_gimbal_actuator_lag_s=0.06,
+                actual_thrust_response_lag_s=0.12,
+                actual_maximum_gimbal_angular_velocity_rad_s=2.5,
+                actual_maximum_gimbal_angular_acceleration_rad_s2=12.0,
+                actual_gimbal_position_resolution_rad=np.deg2rad(0.1),
+                actual_gimbal_deadband_rad=np.deg2rad(0.05),
+            ),
+        },
+        "moderate": {
+            "gimbal_actuator_lag_s": 0.08,
+            "thrust_response_lag_s": 0.15,
+            "maximum_gimbal_angular_velocity_rad_s": 1.8,
+            "maximum_gimbal_angular_acceleration_rad_s2": 8.0,
+            "minimum_gimbal_angle_rad": -np.deg2rad(15.0),
+            "maximum_gimbal_angle_rad": np.deg2rad(15.0),
+            "sensor_config": SensorConfig(
+                position_noise_std_m=(0.025, 0.025),
+                position_update_frequency_hz=15.0,
+                position_latency_s=0.05,
+                velocity_noise_std_m_s=(0.05, 0.05),
+                velocity_update_frequency_hz=15.0,
+                velocity_latency_s=0.05,
+                attitude_noise_std_rad=np.deg2rad(0.7),
+                attitude_update_frequency_hz=30.0,
+                attitude_latency_s=0.02,
+                gyro_noise_std_rad_s=0.02,
+                gyro_bias_rad_s=0.01,
+                gyro_bias_drift_std_rad_s_sqrt_s=0.001,
+                gyro_update_frequency_hz=80.0,
+                gyro_latency_s=0.01,
+                thrust_encoder_noise_std_n=0.06,
+                gimbal_encoder_noise_std_rad=np.deg2rad(0.15),
+                gimbal_encoder_update_frequency_hz=80.0,
+                gimbal_encoder_latency_s=0.01,
+                gimbal_rate_encoder_noise_std_rad_s=0.04,
+                gimbal_rate_encoder_update_frequency_hz=80.0,
+                random_seed=81,
+            ),
+            "estimator_config": EstimatorConfig(enabled=True),
+            "disturbance_config": DisturbanceConfig(
+                enabled=True,
+                constant_force_world_n=(0.1, -0.06),
+                periodic_force_amplitude_world_n=(0.2, 0.2),
+                periodic_force_period_s=8.0,
+                constant_torque_nm=0.01,
+                periodic_torque_amplitude_nm=0.02,
+                periodic_torque_period_s=6.0,
+                stochastic_force_std_n=(0.04, 0.04),
+                stochastic_torque_std_nm=0.006,
+                stochastic_update_frequency_hz=20.0,
+                random_seed=314,
+            ),
+            "model_mismatch": ModelMismatchConfig(
+                enabled=True,
+                mass_scale=1.05,
+                inertia_scale=1.10,
+                thrust_scale=1.03,
+                center_of_mass_offset_body_m=(0.005, 0.0),
+                translational_damping_n_s_m=0.05,
+                rotational_damping_nm_s_rad=0.002,
+                actual_gimbal_actuator_lag_s=0.10,
+                actual_thrust_response_lag_s=0.18,
+                actual_maximum_gimbal_angular_velocity_rad_s=1.6,
+                actual_maximum_gimbal_angular_acceleration_rad_s2=7.5,
+                actual_gimbal_position_resolution_rad=np.deg2rad(0.2),
+                actual_gimbal_deadband_rad=np.deg2rad(0.1),
+            ),
+        },
+        "strong": {
+            "gimbal_actuator_lag_s": 0.12,
+            "thrust_response_lag_s": 0.25,
+            "maximum_gimbal_angular_velocity_rad_s": 1.2,
+            "maximum_gimbal_angular_acceleration_rad_s2": 5.0,
+            "minimum_gimbal_angle_rad": -np.deg2rad(15.0),
+            "maximum_gimbal_angle_rad": np.deg2rad(15.0),
+            "sensor_config": SensorConfig(
+                position_noise_std_m=(0.05, 0.05),
+                position_update_frequency_hz=10.0,
+                position_latency_s=0.1,
+                velocity_noise_std_m_s=(0.1, 0.1),
+                velocity_update_frequency_hz=10.0,
+                velocity_latency_s=0.1,
+                attitude_noise_std_rad=np.deg2rad(1.5),
+                attitude_update_frequency_hz=20.0,
+                attitude_latency_s=0.05,
+                gyro_noise_std_rad_s=0.04,
+                gyro_bias_rad_s=0.02,
+                gyro_bias_drift_std_rad_s_sqrt_s=0.002,
+                gyro_update_frequency_hz=50.0,
+                gyro_latency_s=0.02,
+                thrust_encoder_noise_std_n=0.1,
+                gimbal_encoder_noise_std_rad=np.deg2rad(0.3),
+                gimbal_encoder_update_frequency_hz=50.0,
+                gimbal_encoder_latency_s=0.02,
+                gimbal_rate_encoder_noise_std_rad_s=0.08,
+                gimbal_rate_encoder_update_frequency_hz=50.0,
+                random_seed=81,
+            ),
+            "estimator_config": EstimatorConfig(enabled=True),
+            "disturbance_config": DisturbanceConfig(
+                enabled=True,
+                constant_force_world_n=(0.2, -0.1),
+                periodic_force_amplitude_world_n=(0.4, 0.4),
+                periodic_force_period_s=8.0,
+                constant_torque_nm=0.02,
+                periodic_torque_amplitude_nm=0.04,
+                periodic_torque_period_s=6.0,
+                stochastic_force_std_n=(0.08, 0.08),
+                stochastic_torque_std_nm=0.012,
+                stochastic_update_frequency_hz=20.0,
+                random_seed=314,
+            ),
+            "model_mismatch": ModelMismatchConfig(
+                enabled=True,
+                mass_scale=1.10,
+                inertia_scale=1.20,
+                thrust_scale=1.08,
+                center_of_mass_offset_body_m=(0.01, 0.0),
+                translational_damping_n_s_m=0.1,
+                rotational_damping_nm_s_rad=0.004,
+                actual_gimbal_actuator_lag_s=0.15,
+                actual_thrust_response_lag_s=0.30,
+                actual_maximum_gimbal_angular_velocity_rad_s=1.0,
+                actual_maximum_gimbal_angular_acceleration_rad_s2=4.5,
+                actual_gimbal_position_resolution_rad=np.deg2rad(0.5),
+                actual_gimbal_deadband_rad=np.deg2rad(0.2),
+            ),
+        },
+    }
+    if name not in profiles:
+        raise ValueError(
+            "profile must be one of 'ideal', 'mild', 'moderate', or 'strong'."
+        )
+    return SimulationConfig(**(profiles[name] | overrides))

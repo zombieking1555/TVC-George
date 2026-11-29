@@ -77,6 +77,26 @@ class NonlinearMPCTests(unittest.TestCase):
         np.testing.assert_allclose(controller._rk4_step(state, command), expected,
                                    rtol=1e-12, atol=1e-12)
 
+    def test_fast_prediction_matches_shared_gimbal_braking_dynamics(self) -> None:
+        controller = self.make_controller()
+        state = np.array(
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.81, 0.0, 2.0]
+        )
+        command = np.array([9.81, 0.1])
+        step = controller.control_period_s
+        model = lambda value: evaluate_augmented_dynamics(
+            value, command, self.vehicle, self.config
+        )
+        first = model(state)
+        second = model(state + 0.5 * step * first)
+        third = model(state + 0.5 * step * second)
+        fourth = model(state + step * third)
+        expected = state + step * (first + 2 * second + 2 * third + fourth) / 6
+
+        np.testing.assert_allclose(
+            controller._rk4_step(state, command), expected, rtol=1e-12, atol=1e-12
+        )
+
     def test_vectorized_cost_matches_scalar_cost(self) -> None:
         controller = self.make_controller()
         state = np.array([0.31, -0.17, 0.12, -0.08, -0.06, 0.19,

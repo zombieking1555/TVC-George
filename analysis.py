@@ -123,7 +123,7 @@ def plot_results(
 def plot_control_inputs(
     result: SimulationResult, label: str = "Control inputs", show: bool = True
 ) -> Figure:
-    """Plot actual thrust magnitude and gimbal angle commands over time."""
+    """Plot actual actuator outputs and their controller commands."""
     if result.control_input is None:
         raise ValueError("Simulation result does not contain control input history.")
     figure, axes = plt.subplots(2, 1, figsize=(9, 6), sharex=True)
@@ -133,8 +133,15 @@ def plot_control_inputs(
     axes[1].plot(
         result.time_s,
         np.rad2deg(result.control_input[:, 1]),
-        label="Gimbal",
+        label="Actual gimbal",
     )
+    if result.gimbal_command_rad is not None:
+        axes[1].plot(
+            result.time_s,
+            np.rad2deg(result.gimbal_command_rad),
+            "--",
+            label="Commanded gimbal",
+        )
     axes[1].set_ylabel("Gimbal (deg)")
     axes[1].set_xlabel("Time (s)")
     _shade_controller_modes(axes.flatten(), result)

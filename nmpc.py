@@ -121,6 +121,10 @@ class NonlinearMPCController:
             and np.isfinite(self._max_gimbal_rate)
             and self._max_gimbal_accel > 0.0
             and np.isfinite(self._max_gimbal_accel)
+            and actuator_config.gimbal_position_resolution_rad == 0.0
+            and actuator_config.gimbal_deadband_rad == 0.0
+            and np.isneginf(actuator_config.minimum_gimbal_angle_rad)
+            and np.isposinf(actuator_config.maximum_gimbal_angle_rad)
         )
         self._augmented_equilibrium = build_augmented_state(
             self.equilibrium_state,
@@ -215,12 +219,35 @@ class NonlinearMPCController:
                                       -self._max_gimbal_rate, self._max_gimbal_rate))
             gimbal_rate = float(np.clip(rate_state, -self._max_gimbal_rate,
                                         self._max_gimbal_rate))
-            stopping = np.sqrt(2.0 * self._max_gimbal_accel * abs(gimbal_error))
-            if gimbal_rate * np.sign(gimbal_error) > stopping:
-                gimbal_accel = -np.sign(gimbal_error) * self._max_gimbal_accel
-            else:
-                gimbal_accel = np.clip((requested - gimbal_rate) / self._gimbal_lag,
-                                       -self._max_gimbal_accel, self._max_gimbal_accel)
+            stopping = np.sqrt(
+                2.0 * self._max_gimbal_accel * abs(gimbal_error)
+            )
+            braking_threshold = (
+                np.sqrt(
+                    (self._max_gimbal_accel * self._gimbal_lag) ** 2
+                    + 2.0 * self._max_gimbal_accel * abs(gimbal_error)
+                )
+                - self._max_gimbal_accel * self._gimbal_lag
+            )
+            if abs(requested) > stopping:
+                requested = float(np.sign(gimbal_error) * stopping)
+            tracking_accel = np.clip(
+                (requested - gimbal_rate) / self._gimbal_lag,
+                -self._max_gimbal_accel,
+                self._max_gimbal_accel,
+            )
+            brake_blend = np.clip(
+                (gimbal_rate * np.sign(gimbal_error) - braking_threshold)
+                / (0.25 * self._max_gimbal_accel * self._gimbal_lag),
+                0.0,
+                1.0,
+            )
+            gimbal_accel = (
+                (1.0 - brake_blend) * tracking_accel
+                - brake_blend
+                * np.sign(gimbal_error)
+                * self._max_gimbal_accel
+            )
 
             theta = float(value[4])
             # R(theta) [T sin(gamma), T cos(gamma)] simplifies to
@@ -305,12 +332,35 @@ class NonlinearMPCController:
                                     -self._max_gimbal_rate, self._max_gimbal_rate)
                 rate = np.clip(values[:, 8], -self._max_gimbal_rate,
                                self._max_gimbal_rate)
-                stopping = np.sqrt(2.0 * self._max_gimbal_accel * np.abs(error))
-                accel = np.where(
-                    rate * np.sign(error) > stopping,
-                    -np.sign(error) * self._max_gimbal_accel,
-                    np.clip((requested - rate) / self._gimbal_lag,
-                            -self._max_gimbal_accel, self._max_gimbal_accel),
+                stopping = np.sqrt(
+                    2.0 * self._max_gimbal_accel * np.abs(error)
+                )
+                braking_threshold = (
+                    np.sqrt(
+                        (self._max_gimbal_accel * self._gimbal_lag) ** 2
+                        + 2.0 * self._max_gimbal_accel * np.abs(error)
+                    )
+                    - self._max_gimbal_accel * self._gimbal_lag
+                )
+                requested = np.where(
+                    np.abs(requested) > stopping,
+                    np.sign(error) * stopping,
+                    requested,
+                )
+                tracking_accel = np.clip(
+                    (requested - rate) / self._gimbal_lag,
+                    -self._max_gimbal_accel,
+                    self._max_gimbal_accel,
+                )
+                brake_blend = np.clip(
+                    (rate * np.sign(error) - braking_threshold)
+                    / (0.25 * self._max_gimbal_accel * self._gimbal_lag),
+                    0.0,
+                    1.0,
+                )
+                accel = (
+                    (1.0 - brake_blend) * tracking_accel
+                    - brake_blend * np.sign(error) * self._max_gimbal_accel
                 )
                 delta = gimbal - values[:, 4]
                 return np.column_stack((

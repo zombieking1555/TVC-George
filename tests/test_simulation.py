@@ -31,6 +31,23 @@ class _ConstantCommandController:
         return np.array([10.0, np.pi / 2.0], dtype=float)
 
 
+class _StateCaptureController:
+    equilibrium_state = np.zeros(6, dtype=float)
+    equilibrium_input = np.array([9.81, 0.0], dtype=float)
+
+    def __init__(self) -> None:
+        self.received_states: list[NDArray[np.float64]] = []
+
+    def command(
+        self,
+        state: NDArray[np.float64],
+        reference_state: NDArray[np.float64],
+    ) -> NDArray[np.float64]:
+        _ = reference_state
+        self.received_states.append(state.copy())
+        return np.array([9.81, 0.0], dtype=float)
+
+
 class PhysicsTests(unittest.TestCase):
     def test_vertical_thrust_cancels_gravity_at_hover_thrust(self) -> None:
         vehicle = VehicleParameters()
@@ -246,6 +263,60 @@ class PhysicsTests(unittest.TestCase):
         assert result.actuator_state is not None
         self.assertEqual(result.actuator_state.shape, (3, 3))
 
+    def test_controller_receives_measurements_not_ground_truth(self) -> None:
+        controller = _StateCaptureController()
+        config = SimulationConfig(
+            duration_s=0.02,
+            output_step_s=0.01,
+            controller=controller,
+            sensor_config=replace(
+                SimulationConfig().sensor_config,
+                position_noise_std_m=(0.5, 0.5),
+                random_seed=7,
+            ),
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.measured_state is not None
+        np.testing.assert_array_equal(
+            controller.received_states[0], result.measured_state[0]
+        )
+        self.assertFalse(
+            np.array_equal(controller.received_states[0], result.state[0])
+        )
+        np.testing.assert_array_equal(result.state[0], [0.0, 0.25, 0.0, 0.0, 0.0, 0.0])
+
+    def test_controller_can_use_ekf_state_estimates(self) -> None:
+        controller = _StateCaptureController()
+        config = SimulationConfig(
+            duration_s=0.02,
+            output_step_s=0.01,
+            controller=controller,
+            sensor_config=replace(
+                SimulationConfig().sensor_config,
+                position_noise_std_m=(0.2, 0.2),
+                gyro_bias_rad_s=0.03,
+                random_seed=11,
+            ),
+            estimator_config=replace(
+                SimulationConfig().estimator_config,
+                enabled=True,
+            ),
+        )
+
+        result = run_simulation(VehicleParameters(), config)
+
+        assert result.estimated_state is not None
+        self.assertEqual(result.estimated_state.shape, result.state.shape)
+        self.assertTrue(np.all(np.isfinite(result.estimated_state)))
+        np.testing.assert_array_equal(
+            controller.received_states[1], result.estimated_state[1]
+        )
+        self.assertFalse(
+            np.array_equal(controller.received_states[1], result.state[1])
+        )
+
     def test_actuator_aware_controller_runs_through_public_simulation_api(self) -> None:
         vehicle = VehicleParameters()
         config = SimulationConfig(
@@ -341,6 +412,52 @@ class PhysicsTests(unittest.TestCase):
         )
         self.assertAlmostEqual(result.control_input[-1, 1], np.deg2rad(10.0))
 
+    def test_gimbal_position_resolution_deadband_and_hard_stops(self) -> None:
+        resolved = run_simulation(
+            VehicleParameters(),
+            SimulationConfig(
+                duration_s=0.1,
+                output_step_s=0.1,
+                gimbal_angle_rad=0.24,
+                gimbal_position_resolution_rad=0.1,
+                minimum_gimbal_angle_rad=-0.2,
+                maximum_gimbal_angle_rad=0.2,
+            ),
+        )
+        deadband = run_simulation(
+            VehicleParameters(),
+            SimulationConfig(
+                duration_s=0.1,
+                output_step_s=0.1,
+                gimbal_angle_rad=0.04,
+                gimbal_deadband_rad=0.05,
+            ),
+        )
+
+        assert resolved.control_input is not None
+        assert deadband.control_input is not None
+        np.testing.assert_allclose(resolved.control_input[:, 1], 0.2)
+        np.testing.assert_allclose(deadband.control_input[:, 1], 0.0)
+
+    def test_dynamic_gimbal_respects_physical_angle_stops(self) -> None:
+        result = run_simulation(
+            VehicleParameters(),
+            SimulationConfig(
+                duration_s=0.5,
+                output_step_s=0.05,
+                gimbal_angle_rad=np.deg2rad(45.0),
+                gimbal_actuator_lag_s=0.1,
+                maximum_gimbal_angular_velocity_rad_s=1.0,
+                minimum_gimbal_angle_rad=-0.2,
+                maximum_gimbal_angle_rad=0.2,
+            ),
+        )
+
+        assert result.control_input is not None
+        self.assertLessEqual(np.max(result.control_input[:, 1]), 0.2 + 1e-10)
+        self.assertGreaterEqual(np.min(result.control_input[:, 1]), -0.2 - 1e-10)
+        self.assertLess(result.control_input[-1, 1], 0.2)
+
     def test_gimbal_actuator_obeys_maximum_angular_acceleration(self) -> None:
         config = SimulationConfig(
             duration_s=1.0,
@@ -434,6 +551,13 @@ class PhysicsTests(unittest.TestCase):
             ValueError, "maximum_gimbal_angular_acceleration_rad_s2"
         ):
             SimulationConfig(maximum_gimbal_angular_acceleration_rad_s2=-1.0)
+        with self.assertRaisesRegex(ValueError, "gimbal_position_resolution_rad"):
+            SimulationConfig(gimbal_position_resolution_rad=-0.01)
+        with self.assertRaisesRegex(ValueError, "Gimbal angle limits"):
+            SimulationConfig(
+                minimum_gimbal_angle_rad=0.1,
+                maximum_gimbal_angle_rad=-0.1,
+            )
 
 
 if __name__ == "__main__":
