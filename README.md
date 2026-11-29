@@ -272,6 +272,16 @@ Simulation results include actual/reference states, wrapped state error,
 design input or upright hover `[m*g,0]` for other runs), net force, net torque,
 and LQR diagnostics when applicable.
 
+The hybrid example permits NMPC-to-LQR handoff only after five consecutive
+NMPC updates satisfy all hover checks using the actual simulated vehicle state:
+each position axis must be within 0.05 m of its reference, each velocity axis
+within 0.16 m/s, attitude within 5 degrees, angular rate within 0.15 rad/s,
+ground clearance above 0.01 m, and actual thrust/gimbal/rate within 0.5 N,
+1 degree, and 0.1 rad/s of the LQR actuator equilibrium. A timeout does not
+force a successful handoff; the run reports the last rejected check and its
+individual conditions. These limits are constructor options on
+`HybridNMPCController`.
+
 ## Parameters and example
 
 Set the six `INITIAL_*` values near the top of `main.py` to configure the

@@ -206,6 +206,35 @@ def animate_simulation(
 
     half_width_m = max(VIEW_WIDTH_M / 2.0, x_width_m, z_height_m)
     half_height_m = max(VIEW_WIDTH_M / 2.0, x_width_m, z_height_m)
+    fixed_view = live_simulation is None
+    if fixed_view:
+        view_positions = result.state[:, :2]
+        if result.reference_state is not None:
+            view_positions = np.vstack(
+                (view_positions, result.reference_state[:, :2])
+            )
+        view_center_m = np.mean(
+            (np.min(view_positions, axis=0), np.max(view_positions, axis=0)),
+            axis=0,
+        )
+        half_width_m = max(
+            half_width_m,
+            float(np.max(np.abs(view_positions[:, 0] - view_center_m[0])))
+            + x_width_m,
+        )
+        half_height_m = max(
+            half_height_m,
+            float(np.max(np.abs(view_positions[:, 1] - view_center_m[1])))
+            + z_height_m,
+        )
+        axis.set_xlim(
+            view_center_m[0] - half_width_m,
+            view_center_m[0] + half_width_m,
+        )
+        axis.set_ylim(
+            min(view_center_m[1] - half_height_m, -0.05),
+            max(view_center_m[1] + half_height_m, 0.05),
+        )
     replay_started_s = perf_counter()
     live_started = False
     graphs_notified = False
@@ -282,14 +311,15 @@ def animate_simulation(
             [thrust_world_n[0] * THRUST_ARROW_SCALE_M_PER_N],
             [thrust_world_n[1] * THRUST_ARROW_SCALE_M_PER_N],
         )
-        axis.set_xlim(
-            position_com_world_m[0] - half_width_m,
-            position_com_world_m[0] + half_width_m,
-        )
-        axis.set_ylim(
-            min(position_com_world_m[1] - half_height_m, -0.05),
-            max(position_com_world_m[1] + half_height_m, 0.05),
-        )
+        if not fixed_view:
+            axis.set_xlim(
+                position_com_world_m[0] - half_width_m,
+                position_com_world_m[0] + half_width_m,
+            )
+            axis.set_ylim(
+                min(position_com_world_m[1] - half_height_m, -0.05),
+                max(position_com_world_m[1] + half_height_m, 0.05),
+            )
         readout.set_text(
             f"Controller: {controller_name}\n"
             f"Time: {time_s:7.2f} s\n"
@@ -324,7 +354,7 @@ def animate_simulation(
         frames=count() if live_simulation is not None else times_s.size,
         interval=1000.0 / PLAYBACK_FPS,
         repeat=False,
-        blit=False,
+        blit=fixed_view,
         cache_frame_data=False,
     )
     if show:

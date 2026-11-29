@@ -436,10 +436,10 @@ def simulation_profile(name: str, **overrides: object) -> SimulationConfig:
             "maximum_gimbal_angle_rad": np.deg2rad(15.0),
             "sensor_config": SensorConfig(
                 position_noise_std_m=(0.01, 0.01),
-                position_update_frequency_hz=20.0,
+                position_update_frequency_hz=25.0,
                 position_latency_s=0.025,
                 velocity_noise_std_m_s=(0.02, 0.02),
-                velocity_update_frequency_hz=20.0,
+                velocity_update_frequency_hz=25.0,
                 velocity_latency_s=0.025,
                 attitude_noise_std_rad=np.deg2rad(0.3),
                 attitude_update_frequency_hz=50.0,
@@ -460,7 +460,7 @@ def simulation_profile(name: str, **overrides: object) -> SimulationConfig:
             "estimator_config": EstimatorConfig(enabled=True),
             "disturbance_config": DisturbanceConfig(
                 enabled=True,
-                constant_force_world_n=(0.05, -0.03),
+                constant_force_world_n=(0.01, -0.01),
                 periodic_force_amplitude_world_n=(0.1, 0.1),
                 periodic_force_period_s=8.0,
                 constant_torque_nm=0.005,
@@ -473,8 +473,8 @@ def simulation_profile(name: str, **overrides: object) -> SimulationConfig:
             ),
             "model_mismatch": ModelMismatchConfig(
                 enabled=True,
-                mass_scale=1.02,
-                inertia_scale=1.04,
+                mass_scale=1.00,
+                inertia_scale=1.02,
                 thrust_scale=0.99,
                 center_of_mass_offset_body_m=(0.002, 0.0),
                 translational_damping_n_s_m=0.02,

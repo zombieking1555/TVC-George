@@ -103,6 +103,127 @@ class HybridControllerTests(unittest.TestCase):
         )
         return vehicle, config, controller, result
 
+    def _check_handoff_once(
+        self,
+        state: np.ndarray,
+        *,
+        clearance_m: float = 1.0,
+        actuator_state: np.ndarray | None = None,
+    ) -> HybridNMPCController:
+        controller = HybridNMPCController(
+            cast(NonlinearMPCController, self.nmpc),
+            cast(LQRController, self.lqr),
+            consecutive_updates=1,
+            bumpless_updates=1,
+        )
+        controller.update(
+            0.0,
+            self.hover,
+            self.reference,
+            handoff_state=state,
+            handoff_actuator_state=(
+                self.hover[6:9] if actuator_state is None else actuator_state
+            ),
+            handoff_ground_clearance_m=clearance_m,
+            handoff_state_source="ground_truth",
+        )
+        return controller
+
+    def test_handoff_requires_both_position_axes_within_tolerance(self) -> None:
+        only_x_inside = self.hover[:6].copy()
+        only_x_inside[1] = 1.051
+        x_controller = self._check_handoff_once(only_x_inside)
+        self.assertFalse(x_controller.handoff_diagnostics[-1]["conditions"]["y_position"])
+        self.assertIsNone(x_controller.handoff_time_s)
+
+        only_y_inside = self.hover[:6].copy()
+        only_y_inside[0] = 0.051
+        y_controller = self._check_handoff_once(only_y_inside)
+        self.assertFalse(y_controller.handoff_diagnostics[-1]["conditions"]["x_position"])
+        self.assertIsNone(y_controller.handoff_time_s)
+
+        both_inside = self.hover[:6].copy()
+        both_inside[:2] = [0.05, 0.95]
+        both_controller = self._check_handoff_once(both_inside)
+        self.assertTrue(both_controller.handoff_diagnostics[-1]["conditions"]["x_position"])
+        self.assertTrue(both_controller.handoff_diagnostics[-1]["conditions"]["y_position"])
+        self.assertEqual(both_controller.active_controller, "LQR")
+        self.assertEqual(both_controller.handoff_diagnostic["state_source"], "ground_truth")
+
+    def test_handoff_rejects_excessive_velocity_and_attitude(self) -> None:
+        fast = self.hover[:6].copy()
+        fast[2] = 0.17
+        fast_controller = self._check_handoff_once(fast)
+        self.assertFalse(fast_controller.handoff_diagnostics[-1]["conditions"]["x_velocity"])
+        self.assertIsNone(fast_controller.handoff_time_s)
+
+        tilted = self.hover[:6].copy()
+        tilted[4] = np.deg2rad(5.1)
+        tilted_controller = self._check_handoff_once(tilted)
+        self.assertFalse(tilted_controller.handoff_diagnostics[-1]["conditions"]["attitude"])
+        self.assertIsNone(tilted_controller.handoff_time_s)
+
+    def test_handoff_rejects_ground_contact_and_actuator_mismatch(self) -> None:
+        grounded_controller = self._check_handoff_once(
+            self.hover[:6], clearance_m=0.0
+        )
+        self.assertFalse(grounded_controller.handoff_diagnostics[-1]["conditions"]["airborne"])
+        self.assertIsNone(grounded_controller.handoff_time_s)
+
+        mismatched_actuators = self.hover[6:9].copy()
+        mismatched_actuators[1] = np.deg2rad(1.1)
+        actuator_controller = self._check_handoff_once(
+            self.hover[:6], actuator_state=mismatched_actuators
+        )
+        self.assertFalse(
+            actuator_controller.handoff_diagnostics[-1]["conditions"]["actuator_gimbal"]
+        )
+        self.assertIsNone(actuator_controller.handoff_time_s)
+
+    def test_brief_hover_entry_does_not_handoff_and_never_entry_stays_nmpc(self) -> None:
+        brief = HybridNMPCController(
+            cast(NonlinearMPCController, self.nmpc),
+            cast(LQRController, self.lqr),
+            consecutive_updates=2,
+            bumpless_updates=1,
+        )
+        for time_s, x in ((0.0, 0.0), (0.05, 0.06), (0.10, 0.0)):
+            state = self.hover[:6].copy()
+            state[0] = x
+            brief.update(
+                time_s,
+                self.hover,
+                self.reference,
+                handoff_state=state,
+                handoff_actuator_state=self.hover[6:9],
+                handoff_ground_clearance_m=1.0,
+                handoff_state_source="ground_truth",
+            )
+        self.assertIsNone(brief.handoff_time_s)
+        self.assertEqual(brief.active_controller, "NMPC")
+
+        never = HybridNMPCController(
+            cast(NonlinearMPCController, self.nmpc),
+            cast(LQRController, self.lqr),
+            consecutive_updates=2,
+            bumpless_updates=1,
+        )
+        outside = self.hover[:6].copy()
+        outside[0] = 0.1
+        for index in range(80):
+            never.update(
+                index * 0.05,
+                self.hover,
+                self.reference,
+                handoff_state=outside,
+                handoff_actuator_state=self.hover[6:9],
+                handoff_ground_clearance_m=1.0,
+                handoff_state_source="ground_truth",
+            )
+        self.assertIsNone(never.handoff_time_s)
+        self.assertEqual(never.active_controller, "NMPC")
+        self.assertFalse(never.handoff_diagnostics[-1]["conditions"]["x_position"])
+
     def test_handoff_requires_consecutive_hover_updates(self) -> None:
         outside_hover = self.hover.copy()
         outside_hover[1] -= 0.2

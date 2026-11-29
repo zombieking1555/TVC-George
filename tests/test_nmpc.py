@@ -97,6 +97,55 @@ class NonlinearMPCTests(unittest.TestCase):
             controller._rk4_step(state, command), expected, rtol=1e-12, atol=1e-12
         )
 
+    def test_fast_prediction_matches_shared_dynamics_with_gimbal_hard_stops(self) -> None:
+        config = replace(
+            self.config,
+            minimum_gimbal_angle_rad=-0.2,
+            maximum_gimbal_angle_rad=0.2,
+        )
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            controller = NonlinearMPCController(
+                self.vehicle,
+                config,
+                np.zeros(6),
+                [9.81, 0.0, 0.0],
+                [9.81, 0.0],
+                input_limits=(
+                    (0.0, 20.0),
+                    (-np.deg2rad(15.0), np.deg2rad(15.0)),
+                ),
+                control_period_s=0.05,
+                horizon_steps=4,
+                max_iterations=2,
+            )
+        self.assertTrue(controller._fast_prediction)
+        state = np.array(
+            [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 9.81, 0.19, 2.0]
+        )
+        command = np.array([9.81, 0.4])
+        fast_step = controller._rk4_step(state, command)
+        fast_batch_cost = controller._cost_batch(
+            np.tile(controller._warm_start[None, :, :], (2, 1, 1)),
+            state,
+            np.zeros(6),
+        )
+
+        controller._fast_prediction = False
+        shared_step = controller._rk4_step(state, command)
+        shared_batch_cost = np.array(
+            [
+                controller._cost(sequence, state, np.zeros(6))
+                for sequence in np.tile(
+                    controller._warm_start[None, :, :], (2, 1, 1)
+                )
+            ]
+        )
+        np.testing.assert_allclose(fast_step, shared_step, rtol=1e-12, atol=1e-12)
+        np.testing.assert_allclose(
+            fast_batch_cost, shared_batch_cost, rtol=1e-12, atol=1e-10
+        )
+
     def test_vectorized_cost_matches_scalar_cost(self) -> None:
         controller = self.make_controller()
         state = np.array([0.31, -0.17, 0.12, -0.08, -0.06, 0.19,

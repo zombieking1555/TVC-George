@@ -27,7 +27,7 @@ from simulation import LiveSimulation, SimulationResult, run_simulation
 
 GRAPH_END_TIME_S = 10.0
 
-DESIRED_X_M = 0.0
+DESIRED_X_M = 1.0
 DESIRED_Z_M = 1.0
 DESIRED_VX_M_S = 0.0
 DESIRED_VZ_M_S = 0.0
@@ -54,6 +54,36 @@ def _handoff_succeeded(controller: HybridNMPCController) -> bool:
         and controller.handoff_time_s is not None
         and controller.handoff_command_before is not None
         and controller.handoff_command_after is not None
+    )
+
+
+def _format_handoff_diagnostic(
+    diagnostic: dict[str, object], *, label: str
+) -> str:
+    conditions = diagnostic["conditions"]
+    assert isinstance(conditions, dict)
+    condition_text = ", ".join(
+        f"{name}={'PASS' if passed else 'FAIL'}"
+        for name, passed in conditions.items()
+    )
+    return (
+        f"{label} at t={float(diagnostic['time_s']):.3f} s "
+        f"(state source={diagnostic['state_source']}): "
+        f"actual x/y=({float(diagnostic['actual_x_m']):.4f}, "
+        f"{float(diagnostic['actual_y_m']):.4f}) m; "
+        f"target x/y=({float(diagnostic['target_x_m']):.4f}, "
+        f"{float(diagnostic['target_y_m']):.4f}) m; "
+        f"error x/y=({float(diagnostic['x_error_m']):+.4f}, "
+        f"{float(diagnostic['y_error_m']):+.4f}) m "
+        f"(limit ±{float(diagnostic['position_tolerance_m']):.3f} m); "
+        f"velocity=({float(diagnostic['velocity_x_m_s']):+.4f}, "
+        f"{float(diagnostic['velocity_y_m_s']):+.4f}) m/s; "
+        f"attitude={np.rad2deg(float(diagnostic['attitude_rad'])):+.3f} deg; "
+        f"angular velocity={float(diagnostic['angular_velocity_rad_s']):+.4f} rad/s; "
+        f"clearance={float(diagnostic['ground_clearance_m']):.4f} m; "
+        f"conditions: {condition_text}; "
+        f"qualified updates={diagnostic['qualified_updates']}/"
+        f"{diagnostic['required_updates']}"
     )
 
 
@@ -130,7 +160,7 @@ def main() -> None:
     )
     config = replace(
         simulation_profile("mild"),
-        duration_s=4.0,
+        duration_s=9.99,
         output_step_s=0.01,
         initial_position_world_m=(INITIAL_X_M, INITIAL_Z_M),
         initial_velocity_world_m_s=(INITIAL_VX_M_S, INITIAL_VZ_M_S),
@@ -181,7 +211,9 @@ def main() -> None:
         equilibrium_state,
         actuator_equilibrium_state,
         equilibrium_input,
-        np.diag([5.0, 10.0, 5.0, 10.0, 100.0, 10.0, 2.0, 20.0, 1.0]),
+        # Mild-profile disturbance trials reduced 7–10 s position RMS error
+        # with 4x translational state weights and no thrust saturation.
+        np.diag([20.0, 40.0, 20.0, 40.0, 100.0, 10.0, 2.0, 20.0, 1.0]),
         np.diag([2.0, 20.0]),
         actuator_config=config,
         input_limits=(
@@ -267,7 +299,21 @@ def main() -> None:
         or controller.handoff_command_after is None
     ):
         print("Hover handoff: not reached; LQR did not take over.")
+        if controller.handoff_diagnostics:
+            print(
+                _format_handoff_diagnostic(
+                    controller.handoff_diagnostics[-1],
+                    label="Latest rejected handoff check",
+                )
+            )
     else:
+        if controller.handoff_diagnostic is not None:
+            print(
+                _format_handoff_diagnostic(
+                    controller.handoff_diagnostic,
+                    label="Handoff accepted",
+                )
+            )
         handoff_index = int(
             np.searchsorted(result.time_s, controller.handoff_time_s)
         )

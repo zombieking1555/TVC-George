@@ -44,6 +44,7 @@ class PlaybackTests(unittest.TestCase):
         figure, animation = animate_simulation(
             result, vehicle, config, show=False
         )
+        self.assertTrue(animation._blit)
         figure.canvas.draw()
         artists = animation._func(3)
 
@@ -76,6 +77,10 @@ class PlaybackTests(unittest.TestCase):
         z_limits = figure.axes[0].get_ylim()
         self.assertAlmostEqual(sum(x_limits) / 2.0, 1.0)
         self.assertAlmostEqual(sum(z_limits) / 2.0, 0.5)
+        self.assertLessEqual(x_limits[0], np.min(result.state[:, 0]))
+        self.assertGreaterEqual(x_limits[1], np.max(result.state[:, 0]))
+        self.assertLessEqual(z_limits[0], np.min(result.state[:, 1]))
+        self.assertGreaterEqual(z_limits[1], np.max(result.state[:, 1]))
         self.assertIn("30° gimbal", figure.axes[0].get_title())
         plt.close(figure)
 

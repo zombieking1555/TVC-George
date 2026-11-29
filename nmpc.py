@@ -112,6 +112,8 @@ class NonlinearMPCController:
         self._gimbal_lag = float(actuator_config.gimbal_actuator_lag_s)
         self._max_gimbal_rate = float(actuator_config.maximum_gimbal_angular_velocity_rad_s)
         self._max_gimbal_accel = float(actuator_config.maximum_gimbal_angular_acceleration_rad_s2)
+        self._min_gimbal_angle = float(actuator_config.minimum_gimbal_angle_rad)
+        self._max_gimbal_angle = float(actuator_config.maximum_gimbal_angle_rad)
         self._min_thrust = float(actuator_config.minimum_thrust_n)
         self._max_thrust = float(actuator_config.maximum_thrust_n)
         self._fast_prediction = (
@@ -123,8 +125,6 @@ class NonlinearMPCController:
             and np.isfinite(self._max_gimbal_accel)
             and actuator_config.gimbal_position_resolution_rad == 0.0
             and actuator_config.gimbal_deadband_rad == 0.0
-            and np.isneginf(actuator_config.minimum_gimbal_angle_rad)
-            and np.isposinf(actuator_config.maximum_gimbal_angle_rad)
         )
         self._augmented_equilibrium = build_augmented_state(
             self.equilibrium_state,
@@ -139,14 +139,14 @@ class NonlinearMPCController:
         # weight / scale**2 is unchanged from the prior tuning.
         # State order: [x, z, vx, vz, theta, omega]
         self._state_scales = np.ones(6)
-        self._state_weights = np.array([25.0, 60.0, 5.0, 10 , 150, 12])
+        self._state_weights = np.array([100.0, 100.0, 5.0, 10 , 40.0, 12]) # prev x 25, theta 150
         
         self._actuator_scales = np.array([5.0, max(abs(limits[1, 0]), abs(limits[1, 1]), 0.1), 2.6])
-        self._actuator_weights = np.array([0.15, 0.7, 0.35])
+        self._actuator_weights = np.array([0.15, 0.35, 0.35])
         self._input_scales = np.array(
             [max(1.0, 0.5 * (limits[0, 1] - limits[0, 0])), max(abs(limits[1, 0]), abs(limits[1, 1]), 0.1)]
         )
-        self._input_weights = np.array([0.25, 0.8])
+        self._input_weights = np.array([0.25, 0.25])  # prev: 0.25, 0.8
         # Penalizing consecutive-command differences produces smoother
         # actuation and discourages the optimizer from changing the gimbal
         # rapidly; the first delta is measured from the last applied command.
@@ -207,18 +207,32 @@ class NonlinearMPCController:
         # by NMPC, while avoiding repeated validation, dataclass, dictionary,
         # and small-array allocation costs in every objective evaluation.
         thrust_command = float(np.clip(command[0], self._min_thrust, self._max_thrust))
-        gimbal_command = float(command[1])
+        gimbal_command = float(
+            np.clip(
+                command[1], self._min_gimbal_angle, self._max_gimbal_angle
+            )
+        )
 
         def derivative(value: NDArray[np.float64]) -> NDArray[np.float64]:
             thrust_state = float(np.clip(value[6], self._min_thrust, self._max_thrust))
             thrust_rate = (thrust_command - thrust_state) / self._thrust_lag
-            gimbal = float(value[7])
+            gimbal = float(
+                np.clip(
+                    value[7], self._min_gimbal_angle, self._max_gimbal_angle
+                )
+            )
             rate_state = float(value[8])
             gimbal_error = gimbal_command - gimbal
             requested = float(np.clip(gimbal_error / self._gimbal_lag,
                                       -self._max_gimbal_rate, self._max_gimbal_rate))
             gimbal_rate = float(np.clip(rate_state, -self._max_gimbal_rate,
                                         self._max_gimbal_rate))
+            if (
+                gimbal <= self._min_gimbal_angle and gimbal_rate < 0.0
+            ) or (
+                gimbal >= self._max_gimbal_angle and gimbal_rate > 0.0
+            ):
+                gimbal_rate = 0.0
             stopping = np.sqrt(
                 2.0 * self._max_gimbal_accel * abs(gimbal_error)
             )
@@ -321,17 +335,27 @@ class NonlinearMPCController:
         def rk4(states: NDArray[np.float64], commands: NDArray[np.float64]) -> NDArray[np.float64]:
             step = self.control_period_s
             thrust_command = np.clip(commands[:, 0], self._min_thrust, self._max_thrust)
-            gimbal_command = commands[:, 1]
+            gimbal_command = np.clip(
+                commands[:, 1], self._min_gimbal_angle, self._max_gimbal_angle
+            )
 
             def derivative(values: NDArray[np.float64]) -> NDArray[np.float64]:
                 thrust = np.clip(values[:, 6], self._min_thrust, self._max_thrust)
                 thrust_rate = (thrust_command - thrust) / self._thrust_lag
-                gimbal = values[:, 7]
+                gimbal = np.clip(
+                    values[:, 7], self._min_gimbal_angle, self._max_gimbal_angle
+                )
                 error = gimbal_command - gimbal
                 requested = np.clip(error / self._gimbal_lag,
                                     -self._max_gimbal_rate, self._max_gimbal_rate)
                 rate = np.clip(values[:, 8], -self._max_gimbal_rate,
                                self._max_gimbal_rate)
+                rate = np.where(
+                    ((gimbal <= self._min_gimbal_angle) & (rate < 0.0))
+                    | ((gimbal >= self._max_gimbal_angle) & (rate > 0.0)),
+                    0.0,
+                    rate,
+                )
                 stopping = np.sqrt(
                     2.0 * self._max_gimbal_accel * np.abs(error)
                 )
@@ -443,8 +467,11 @@ class NonlinearMPCController:
 
             def objective_with_gradient(flat: NDArray[np.float64]) -> tuple[float, NDArray[np.float64]]:
                 candidate_inputs[:] = flat
-                directions = np.where(flat + finite_difference_step <= upper,
-                                      finite_difference_step, -finite_difference_step)
+                directions = np.where(
+                    flat + finite_difference_step <= upper,
+                    finite_difference_step,
+                    -finite_difference_step,
+                )
                 coordinates = np.arange(coordinate_count)
                 candidate_inputs[1 + coordinates, coordinates] += directions
                 costs = self._cost_batch(

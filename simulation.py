@@ -1108,7 +1108,15 @@ def run_simulation(
         )
         if isinstance(config.controller, HybridNMPCController):
             sampled_commands[0], sampled_modes[0] = config.controller.update(
-                0.0, first_controller_state, first_reference
+                0.0,
+                first_controller_state,
+                first_reference,
+                handoff_state=current_state[:6],
+                handoff_actuator_state=current_state[6:9],
+                handoff_ground_clearance_m=ground_contact_geometry(
+                    current_state[:6], actual_vehicle
+                )[0],
+                handoff_state_source="ground_truth",
             )
         elif isinstance(config.controller, NonlinearMPCController):
             sampled_commands[0] = config.controller.command(
@@ -1169,7 +1177,15 @@ def run_simulation(
                 )
                 if isinstance(config.controller, HybridNMPCController):
                     held_command, held_mode = config.controller.update(
-                        current_time, controller_state, reference
+                        current_time,
+                        controller_state,
+                        reference,
+                        handoff_state=current_state[:6],
+                        handoff_actuator_state=current_state[6:9],
+                        handoff_ground_clearance_m=ground_contact_geometry(
+                            current_state[:6], actual_vehicle
+                        )[0],
+                        handoff_state_source="ground_truth",
                     )
                 elif isinstance(config.controller, NonlinearMPCController):
                     held_command = config.controller.command(
