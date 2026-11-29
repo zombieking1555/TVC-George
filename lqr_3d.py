@@ -8,7 +8,11 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.linalg import solve_continuous_are
 
 from actuators import evaluate_actuator_dynamics_3d
-from attitude import normalize_quaternion, quaternion_multiply
+from attitude import (
+    normalize_quaternion,
+    quaternion_error_rotation_vector,
+    quaternion_multiply,
+)
 from control_analysis import (
     LinearizationResult,
     OperatingPointAnalysis,
@@ -56,24 +60,6 @@ def _rotation_vector_to_quaternion(rotation_vector: NDArray[np.float64]) -> NDAr
         ],
         dtype=float,
     )
-
-
-def _quaternion_to_rotation_vector(
-    quaternion: ArrayLike, reference_quaternion: ArrayLike
-) -> NDArray[np.float64]:
-    reference = normalize_quaternion(reference_quaternion)
-    conjugate = reference.copy()
-    conjugate[1:] *= -1.0
-    relative = normalize_quaternion(
-        quaternion_multiply(conjugate, normalize_quaternion(quaternion))
-    )
-    if relative[0] < 0.0:
-        relative = -relative
-    vector_norm = float(np.linalg.norm(relative[1:]))
-    if vector_norm < 1e-12:
-        return 2.0 * relative[1:]
-    angle = 2.0 * np.arctan2(vector_norm, relative[0])
-    return relative[1:] * (angle / vector_norm)
 
 
 def _rotation_vector_rate(
@@ -176,7 +162,7 @@ class LQRController3D:
         local_state = np.concatenate(
             (
                 state[:6],
-                _quaternion_to_rotation_vector(
+                quaternion_error_rotation_vector(
                     state[6:10], self.equilibrium_quaternion
                 ),
                 state[10:13],

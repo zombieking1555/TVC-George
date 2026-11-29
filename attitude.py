@@ -93,6 +93,25 @@ def quaternion_to_euler(quaternion: ArrayLike) -> NDArray[np.float64]:
     return np.array([roll, pitch, yaw], dtype=float)
 
 
+def quaternion_error_rotation_vector(
+    quaternion: ArrayLike, reference_quaternion: ArrayLike
+) -> NDArray[np.float64]:
+    """Return the shortest body-frame rotation vector from reference to attitude."""
+    reference = normalize_quaternion(reference_quaternion)
+    conjugate = reference.copy()
+    conjugate[1:] *= -1.0
+    relative = normalize_quaternion(
+        quaternion_multiply(conjugate, normalize_quaternion(quaternion))
+    )
+    if relative[0] < 0.0:
+        relative = -relative
+    vector_norm = float(np.linalg.norm(relative[1:]))
+    if vector_norm < 1e-12:
+        return 2.0 * relative[1:]
+    angle = 2.0 * np.arctan2(vector_norm, relative[0])
+    return relative[1:] * (angle / vector_norm)
+
+
 def quaternion_derivative(
     quaternion: ArrayLike, angular_velocity_body_rad_s: ArrayLike
 ) -> Quaternion:

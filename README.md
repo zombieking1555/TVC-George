@@ -8,10 +8,10 @@ vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
 gimbal slew-rate and acceleration limits, and configurable response lags.
 
 The original planar API remains available. The staged 3D extension now includes
-single-propeller rigid-body physics, standalone sensors, and local actuator-aware
-LQR design. The 3D sensor suite and controller are not yet wired into the main
-simulation, NMPC, handoff, output, or visualization paths; those integrations
-remain for later stages.
+single-propeller rigid-body physics, standalone sensors, actuator-aware LQR, and
+nonlinear MPC prediction. The 3D sensor suite and controllers are not yet wired
+into the main simulation, handoff, output, or visualization paths; those
+integrations remain for later stages.
 
 ## Setup and run
 
@@ -75,6 +75,9 @@ python -m unittest discover -s tests -v
 - `lqr_3d.py` linearizes the 3D plant in minimal attitude-error coordinates,
   checks controllability, and designs LQR over the vehicle and three actuator
   states.
+- `nmpc_3d.py` predicts nonlinear 3D rigid-body and actuator dynamics over a
+  bounded horizon with one thrust target and two gimbal targets.
+- `references_3d.py` defines validated 13-state 3D references.
 - `nmpc.py` performs bounded nonlinear finite-horizon feedback using the
   shared augmented vehicle and actuator model.
 - `simulation.py` integrates fixed-input or state-feedback runs and
@@ -233,6 +236,37 @@ controllability matrix.
 The validated nonlinear small-perturbation case stabilizes position, roll,
 pitch, and their rates while preserving the initial yaw. This stage does not
 yet connect 3D LQR to `simulation_3d.py`, NMPC, or controller handoff.
+
+## Stage 4 3D NMPC
+
+`NonlinearMPCController3D` predicts the 13-state quaternion plant together
+with actual thrust and both actual gimbal angles (16 states total). At each
+prediction step, RK4 integrates the same `evaluate_dynamics_3d` physics and
+`evaluate_actuator_dynamics_3d` response used elsewhere. The optimizer chooses
+only `[thrust_target, gimbal_1_target, gimbal_2_target]`; actuator limits,
+gimbal slew rates, rigid-body inertia coupling, and the actual thrust lever arm
+remain in the prediction model. It uses bounded L-BFGS-B and a shifted
+receding-horizon warm start. To reduce decision variables, the default six
+prediction steps use two-step move blocking (three or four knots as the
+receding horizon phase advances); `control_hold_steps` is configurable.
+
+The tracking cost uses world-frame position and velocity error, a shortest-path
+quaternion rotation-vector error, body angular-velocity error, actuator-state
+error, and command/command-change regularization. It does not subtract
+quaternion components or use Euler-angle differences. `NMPCWeights3D` allows
+per-axis tuning; yaw and yaw-rate weights default to zero because the default
+mount cannot control yaw. Supply either one 13-state reference (held across the
+horizon) or a matrix with one 13-state reference per prediction step.
+`ReferenceState3D` provides named position, velocity, scalar-first
+body-to-world quaternion, and body angular-velocity fields. Callers pass
+measured or estimated physical and actuator states; the controller does not
+read plant ground truth. Optimization success, message, iteration/function
+evaluation counts, and objective are exposed on the controller. An already
+optimal equilibrium warm start is recognized without invoking the optimizer.
+
+Stage 4 is currently a standalone controller and prediction model. It is not
+connected to the existing planar `main.py`, `simulation.py`, or hybrid handoff;
+those integrations are intentionally deferred.
 
 ## References, operating points, and controllability
 
