@@ -224,9 +224,14 @@ class HybridNMPCController3D:
                     if handoff_state is not None
                     else "estimated_state"
                 )
-            if source not in ("ground_truth", "estimated_state"):
+            if source not in (
+                "ground_truth",
+                "estimated_state",
+                "sensor_measurement",
+            ):
                 raise ValueError(
-                    "handoff_state_source must be 'ground_truth' or 'estimated_state'."
+                    "handoff_state_source must be 'ground_truth', "
+                    "'estimated_state', or 'sensor_measurement'."
                 )
             gate_gimbal_rate = None
             if handoff_gimbal_rate_rad_s is not None:

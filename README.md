@@ -7,11 +7,10 @@ NMPC to command thrust magnitude and gimbal angle while predicting nonlinear
 vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
 gimbal slew-rate and acceleration limits, and configurable response lags.
 
-The original planar API remains available. The staged 3D extension now includes
-single-propeller rigid-body physics, standalone sensors, actuator-aware LQR, and
-nonlinear MPC prediction, plus a standalone NMPC-to-LQR handoff controller.
-The 3D sensor suite and controllers are not yet wired into the main simulation,
-output, or visualization paths; those integrations remain for later stages.
+The original planar API remains the default. Run `python main.py --3d` for the
+sampled 3D single-propeller simulation, using sensor measurements, NMPC-to-LQR
+handoff, 3D evaluation, CSV logging, plots, and replay. The 3D runner is
+free-flight only and does not model ground contact or estimator dynamics.
 
 ## Setup and run
 
@@ -62,8 +61,11 @@ python -m unittest discover -s tests -v
   world attitude propagation and Euler-angle display conversion.
 - `physics_3d.py` evaluates the 13-state six-degree-of-freedom model for one
   thrust source and two nested gimbal axes.
-- `simulation_3d.py` integrates fixed-input 3D free-flight trajectories with
-  adaptive `solve_ivp` integration.
+- `simulation_3d.py` integrates fixed-input 3D free flight with adaptive
+  `solve_ivp` and sampled controller/actuator runs with RK4.
+- `analysis_3d.py` plots 3D state, control, and trajectory histories.
+- `evaluation_3d.py` reports 3D tracking error and controller handoff metrics.
+- `playback_3d.py` animates the vehicle, gimbal, thrust vector, and trajectories.
 - `references.py` defines static reference states and time-varying reference
   helpers.
 - `control_analysis.py` computes equilibria residuals, numerical linearization,
@@ -176,8 +178,9 @@ kinematics use body angular velocity and normalize the quaternion for rotations
 and at integrated output samples. Propeller reaction torque is treated as exactly counteracted for now, as
 requested; no independent yaw actuator is introduced. Yaw therefore has no
 direct restoring control in this Stage 1 model. `integrate_free_flight_3d`
-currently covers airborne fixed-command integration; it does not yet include
-3D ground contact or connect sensors/controllers to the 3D plant.
+provides adaptive fixed-command integration. `run_simulation_3d`, added in
+Stage 6, advances the controlled plant and actuators together at controller
+sample times. Neither runner includes 3D ground contact.
 
 ## Stage 2 3D sensors
 
@@ -202,8 +205,8 @@ the actuator-state order. A fixed `random_seed` reproduces each independent
 channel's noise and drift sequences.
 
 `SensorConfig` and `SensorSuite` retain their existing planar dimensions and
-behavior. Stage 2 does not yet connect `SensorSuite3D` to simulation execution,
-the estimator, or a 3D controller; those integrations belong to later stages.
+behavior. The Stage 6 runner samples `SensorSuite3D` and supplies those
+measurements to its controllers. There is no 3D state estimator in this stage.
 
 ## Stage 3 3D LQR
 
@@ -236,8 +239,8 @@ The rank calculation uses normalized state/input coordinates and a scaled time
 coordinate to keep the fast actuator poles from dominating the numerical
 controllability matrix.
 The validated nonlinear small-perturbation case stabilizes position, roll,
-pitch, and their rates while preserving the initial yaw. This stage does not
-connect 3D LQR to `simulation_3d.py`; NMPC and handoff are standalone modules.
+pitch, and their rates while preserving the initial yaw. Stage 6 connects the
+controller to the 3D simulation runner.
 
 ## Stage 4 3D NMPC
 
@@ -266,8 +269,8 @@ read plant ground truth. Optimization success, message, iteration/function
 evaluation counts, and objective are exposed on the controller. An already
 optimal equilibrium warm start is recognized without invoking the optimizer.
 
-Stage 4 is a standalone controller and prediction model; it is not connected
-to the existing planar `main.py` or `simulation.py`.
+The 3D prediction model is used by `run_simulation_3d` in Stage 6. The planar
+`main.py` path remains unchanged unless `--3d` is selected.
 
 ## Stage 5 3D NMPC-to-LQR handoff
 
@@ -281,7 +284,8 @@ consecutive updates. A failed gate resets qualification.
 
 The update API accepts measured/estimated 13-state physical and three-state
 actuator inputs. Optional separate handoff observations allow independent
-qualification; diagnostics identify their source. When gimbal rates are not
+qualification; diagnostics identify their source (ground truth, estimate, or
+sensor measurement). When gimbal rates are not
 provided, they are estimated from the current actuator positions, the last
 NMPC target, and the configured first-order actuator model. If clearance is
 not supplied, the controller estimates it against the world z=0 ground plane
@@ -299,8 +303,44 @@ operating envelope because the default single-propeller model cannot actively
 stabilize yaw. Yaw angular rate also remains gated to avoid handing control
 over during an ongoing spin.
 
-This handoff is standalone and is not yet wired into `main.py`,
-`simulation_3d.py`, sensor execution, output, or visualization.
+The handoff is used by the Stage 6 controlled 3D simulation; the 2D default
+runner and its outputs remain unchanged.
+
+## Stage 6 3D simulation, evaluation, and visualization
+
+Run the additive 3D path with:
+
+```powershell
+python main.py --3d
+```
+
+`run_simulation_3d` samples `SensorSuite3D`, passes its measured physical and
+actuator state to the selected controller, and advances the six-degree-of-
+freedom plant and three actuators together with RK4. The demo keeps NMPC at
+50 ms and updates LQR at 10 ms after handoff; the hybrid runner requires the
+LQR period to evenly subdivide the NMPC period. Commands are held between
+updates, and evaluation counts only actual controller updates. The result
+retains true state, reference,
+measured state, actual and commanded thrust/gimbal values, controller mode,
+net force, and body torque in separate histories. The default 2D `main.py`
+execution remains the same.
+
+`evaluate_simulation_3d` reports per-axis and vector position/velocity RMSE,
+quaternion attitude error, maximum body angular speed, and NMPC-to-LQR handoff
+time. `plot_results_3d` displays 3-axis position, velocity, Euler attitude,
+angular rates, thrust, gimbal angles, and controller phases.
+`plot_trajectory_3d` overlays actual and reference paths.
+`animate_simulation_3d` replays the cuboid body, gimbal/propeller ring, thrust
+vector, actual/reference trajectories, controller mode, and live state values.
+The 3D CSV export preserves quaternion attitude and includes derived Euler
+angles, references, measurements, actuators, commands, forces, torques, and
+controller mode sampled at 30 Hz.
+
+The controlled 3D runner is still a free-flight model: it does not simulate
+ground impact/contact, and it does not include a 3D EKF or live LQR continuation.
+Sensor noise can be configured through `SensorConfig3D`; the default demo uses
+ideal measurements. The original 2D simulation, CSV schema, graphing, and
+playback remain available without the `--3d` option.
 
 ## References, operating points, and controllability
 

@@ -1,5 +1,6 @@
 """Run a hybrid NMPC takeoff and LQR hover maneuver."""
 
+import argparse
 import ctypes
 import os
 import sys
@@ -16,14 +17,29 @@ from analysis import (
     plot_results,
     plot_trajectory,
 )
-from csv_export import save_simulation_csv
+from analysis_3d import plot_results_3d, plot_trajectory_3d
+from attitude import quaternion_from_euler
+from csv_export import save_simulation_3d_csv, save_simulation_csv
+from evaluation_3d import evaluate_simulation_3d
 from hybrid_controller import HybridNMPCController
+from hybrid_controller_3d import HybridNMPCController3D
 from lqr import design_augmented_lqr
+from lqr_3d import design_lqr_3d
 from nmpc import NonlinearMPCController
-from parameters import SimulationConfig, VehicleParameters, simulation_profile
+from nmpc_3d import NonlinearMPCController3D
+from parameters import (
+    ActuatorParameters3D,
+    SimulationConfig,
+    VehicleParameters,
+    VehicleParameters3D,
+    simulation_profile,
+)
 from playback import animate_simulation
 from references import ReferenceState, constant_reference
+from references_3d import ReferenceState3D
 from simulation import LiveSimulation, SimulationResult, run_simulation
+from simulation_3d import run_simulation_3d
+from playback_3d import animate_simulation_3d
 
 GRAPH_END_TIME_S = 10.0
 
@@ -97,6 +113,116 @@ def _create_graphs(
     )
 
 
+def _run_3d_demo() -> None:
+    vehicle = VehicleParameters3D()
+    actuators = ActuatorParameters3D()
+    gravity_m_s2 = 9.81
+    control_period_s = 0.05
+    hover = np.zeros(13, dtype=float)
+    hover[2] = 1.0
+    hover[6] = 1.0
+    equilibrium_command = np.array(
+        [vehicle.mass_kg * gravity_m_s2, 0.0, 0.0], dtype=float
+    )
+    nmpc = NonlinearMPCController3D(
+        vehicle,
+        actuators,
+        hover,
+        equilibrium_command,
+        equilibrium_command,
+        control_period_s=control_period_s,
+        horizon_steps=6,
+        control_hold_steps=2,
+        max_iterations=8,
+        gravity_m_s2=gravity_m_s2,
+    )
+    q = np.diag(
+        [
+            10.0, 10.0, 20.0,
+            8.0, 8.0, 12.0,
+            30.0, 30.0, 0.0,
+            5.0, 5.0, 0.0,
+            0.3, 1.0, 1.0,
+        ]
+    )
+    r = np.diag([2.0, 0.5, 0.5])
+    lqr = design_lqr_3d(
+        vehicle,
+        hover,
+        equilibrium_command,
+        equilibrium_command,
+        q,
+        r,
+        actuators,
+        gravity_m_s2,
+    )
+    controller = HybridNMPCController3D(
+        nmpc,
+        lqr,
+        lqr_control_period_s=0.01,
+    )
+    reference = ReferenceState3D(position_world_m=(0.0, 0.0, 1.0))
+    initial_state = hover.copy()
+    initial_state[:6] = [0.04, -0.03, 0.98, 0.03, -0.02, 0.04]
+    initial_state[6:10] = quaternion_from_euler(0.015, -0.025, 0.05)
+    initial_state[10:13] = [0.01, -0.01, 0.005]
+
+    simulation_started_s = perf_counter()
+    result = run_simulation_3d(
+        vehicle,
+        actuators,
+        initial_state,
+        reference,
+        controller,
+        duration_s=8.0,
+        control_period_s=control_period_s,
+        initial_actuator_state=equilibrium_command,
+        gravity_m_s2=gravity_m_s2,
+    )
+    simulation_elapsed_s = perf_counter() - simulation_started_s
+    csv_path = save_simulation_3d_csv(
+        result,
+        {
+            "SIMULATION_MODE": "3D single-propeller NMPC-to-LQR",
+            "GRAVITY_M_S2": gravity_m_s2,
+            "CONTROL_PERIOD_S": control_period_s,
+            "DURATION_S": 8.0,
+            "INITIAL_POSITION_WORLD_M": tuple(initial_state[:3]),
+            "INITIAL_ATTITUDE_QUATERNION_WXYZ": tuple(initial_state[6:10]),
+            "REFERENCE_STATE_13": tuple(reference.as_array()),
+            "VEHICLE_PARAMETERS": vehicle,
+            "ACTUATOR_PARAMETERS": actuators,
+        },
+    )
+    metrics = evaluate_simulation_3d(result)
+    print(f"3D simulation data saved to: {csv_path}")
+    print(
+        "3D tracking: "
+        f"position RMSE={metrics.position_rmse_m:.4f} m "
+        f"(xyz={metrics.position_rmse_world_m}); "
+        f"velocity RMSE={metrics.velocity_rmse_m_s:.4f} m/s; "
+        f"attitude RMSE={np.rad2deg(metrics.attitude_rmse_rad):.3f} deg"
+    )
+    print(
+        f"3D NMPC optimizer: {nmpc.optimization_successes}/"
+        f"{nmpc.optimization_calls} updates converged; "
+        f"last status: {nmpc.last_optimization_message}"
+    )
+    print(
+        f"3D controller updates: NMPC={metrics.nmpc_updates}, "
+        f"LQR={metrics.lqr_updates}; "
+        f"handoff={metrics.handoff_time_s if metrics.handoff_time_s is not None else 'not reached'}"
+    )
+    print(f"3D simulation wall time: {simulation_elapsed_s:.3f} s")
+    response_figure = plot_results_3d(result, show=False)
+    trajectory_figure = plot_trajectory_3d(result, show=False)
+    replay_figure, animation = animate_simulation_3d(
+        result, vehicle, show=False
+    )
+    _ = response_figure, trajectory_figure, replay_figure, animation
+    plt.show()
+
+
 def _process_memory_usage_mb() -> tuple[str, float]:
     if os.name == "nt":
         from ctypes import wintypes
@@ -142,6 +268,17 @@ def _process_memory_usage_mb() -> tuple[str, float]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description="Run the planar or 3D simulator.")
+    parser.add_argument(
+        "--3d",
+        action="store_true",
+        dest="run_3d",
+        help="run the 3D single-propeller NMPC-to-LQR simulation",
+    )
+    arguments = parser.parse_args()
+    if arguments.run_3d:
+        _run_3d_demo()
+        return
     application_started_s = perf_counter()
     application_cpu_started_s = process_time()
     vehicle = VehicleParameters(
