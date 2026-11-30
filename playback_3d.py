@@ -16,10 +16,25 @@ from attitude import (
 )
 from parameters import VehicleParameters3D
 from physics_3d import gimbal_rotation_matrix, thrust_force_body_3d
-from playback import PLAYBACK_FPS, frame_times
 from simulation_3d import SimulationResult3D
 
+PLAYBACK_FPS = 30
 THRUST_ARROW_SCALE_M_PER_N_3D = 0.04
+
+
+def frame_times(time_end_s: float, fps: int = PLAYBACK_FPS) -> NDArray[np.float64]:
+    """Return playback sample times from zero through the simulation endpoint."""
+    if not np.isfinite(time_end_s) or time_end_s <= 0.0:
+        raise ValueError("time_end_s must be finite and greater than zero.")
+    if fps <= 0:
+        raise ValueError("fps must be greater than zero.")
+    step_s = 1.0 / fps
+    times = np.arange(0.0, time_end_s, step_s, dtype=float)
+    if times.size == 0 or not np.isclose(times[-1], time_end_s):
+        times = np.append(times, time_end_s)
+    else:
+        times[-1] = time_end_s
+    return times
 
 
 def _line3d(axis, *args, **kwargs) -> Line3D:

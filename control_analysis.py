@@ -6,9 +6,6 @@ from typing import Callable
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from parameters import VehicleParameters
-from physics import evaluate_dynamics
-
 StateArray = NDArray[np.float64]
 ControlArray = NDArray[np.float64]
 
@@ -40,39 +37,6 @@ class ControllabilityResult:
 class OperatingPointAnalysis:
     linearization: LinearizationResult
     controllability: ControllabilityResult
-
-
-def linearize_dynamics(
-    vehicle: VehicleParameters,
-    operating_state: StateArray,
-    operating_input: ControlArray,
-    gravity_m_s2: float = 9.81,
-    equilibrium_tolerance: float = 1e-8,
-) -> LinearizationResult:
-    """Central-difference A=dF/dx and B=dF/du for xdot=f(x,u).
-
-    Each perturbation is eps**(1/3)*max(1, abs(value)), the usual scale for
-    central differences in double precision. An equilibrium is reported only
-    if the infinity norm of f(x,u) is within equilibrium_tolerance.
-    """
-    state = np.asarray(operating_state, dtype=float)
-    control = np.asarray(operating_input, dtype=float)
-    if state.shape != (6,):
-        raise ValueError("operating_state must contain six values.")
-    if control.shape != (2,):
-        raise ValueError("operating_input must contain [thrust, gimbal] values.")
-    return linearize_system(
-        lambda state_value, input_value: evaluate_dynamics(
-            state_value, input_value, vehicle, gravity_m_s2
-        ).state_derivative,
-        state,
-        control,
-        input_bounds=(
-            np.array([0.0, -np.inf]),
-            np.array([np.inf, np.inf]),
-        ),
-        equilibrium_tolerance=equilibrium_tolerance,
-    )
 
 
 def linearize_system(
@@ -237,25 +201,3 @@ def controllability_analysis(
         condition_number=condition_number,
         conditioning_warning=warning,
     )
-
-
-def analyze_operating_point(
-    vehicle: VehicleParameters,
-    operating_state: StateArray,
-    operating_input: ControlArray,
-    gravity_m_s2: float = 9.81,
-    equilibrium_tolerance: float = 1e-8,
-    rank_tolerance: float | None = None,
-) -> OperatingPointAnalysis:
-    """Linearize an operating point and report local controllability."""
-    linearization = linearize_dynamics(
-        vehicle,
-        operating_state,
-        operating_input,
-        gravity_m_s2,
-        equilibrium_tolerance,
-    )
-    controllability = controllability_analysis(
-        linearization.A, linearization.B, rank_tolerance
-    )
-    return OperatingPointAnalysis(linearization, controllability)
