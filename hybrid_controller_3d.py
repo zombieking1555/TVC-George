@@ -10,10 +10,10 @@ from actuators import evaluate_actuator_dynamics_3d
 from attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
-    quaternion_to_rotation_matrix,
 )
 from lqr_3d import LQRController3D
 from nmpc_3d import NonlinearMPCController3D
+from physics_3d import ground_contact_geometry_3d
 from references_3d import ReferenceState3D
 
 
@@ -245,7 +245,7 @@ class HybridNMPCController3D:
                         "handoff_gimbal_rate_rad_s must contain two finite values."
                     )
             clearance = (
-                self._ground_clearance(gate_state)
+                self._ground_clearance(gate_state, gate_actuator)
                 if handoff_ground_clearance_m is None
                 else float(handoff_ground_clearance_m)
             )
@@ -296,7 +296,7 @@ class HybridNMPCController3D:
         lqr_command = self.lqr.command(
             state,
             actuator,
-            reference_position_world_m=reference[:3],
+            reference_state=reference,
         )
         update_time_s = perf_counter() - started
         self.lqr_update_times_s.append(update_time_s)
@@ -333,23 +333,16 @@ class HybridNMPCController3D:
                 "and zero reference velocity/rate."
             )
 
-    def _ground_clearance(self, state: NDArray[np.float64]) -> float:
-        vehicle = self.nmpc.vehicle_parameters
-        rotation = quaternion_to_rotation_matrix(state[6:10])
-        center_of_mass = np.asarray(vehicle.center_of_mass_body_m, dtype=float)
-        half_dimensions = 0.5 * np.asarray(
-            vehicle.body_dimensions_body_m, dtype=float
-        )
-        body_origin_z = state[2] - float(rotation[2] @ center_of_mass)
-        body_bottom_z = body_origin_z - float(
-            np.abs(rotation[2]) @ half_dimensions
-        )
-        propulsion_offset = (
-            np.asarray(vehicle.propulsion_point_body_m, dtype=float)
-            - center_of_mass
-        )
-        propulsion_point_z = state[2] + float(rotation[2] @ propulsion_offset)
-        return min(body_bottom_z, propulsion_point_z)
+    def _ground_clearance(
+        self,
+        state: NDArray[np.float64],
+        actuator_state: NDArray[np.float64],
+    ) -> float:
+        return ground_contact_geometry_3d(
+            state,
+            self.nmpc.vehicle_parameters,
+            actuator_state[1:3],
+        )[0]
 
     def _handoff_check(
         self,

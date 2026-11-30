@@ -13,7 +13,9 @@ from attitude import (
 from parameters import VehicleParameters3D
 from physics_3d import (
     evaluate_dynamics_3d,
+    ground_contact_geometry_3d,
     gimbal_rotation_matrix,
+    resolve_ground_contact_3d,
     thrust_force_body_3d,
     thrust_torque_about_com_body_3d,
 )
@@ -32,9 +34,11 @@ def _rest_state(
 class VehicleParameters3DTests(unittest.TestCase):
     def test_uniform_cuboid_inertia_uses_xyz_dimensions(self) -> None:
         vehicle = VehicleParameters3D(mass_kg=1.0)
+        inertia_tensor = vehicle.inertia_tensor_body_kg_m2
+        assert inertia_tensor is not None
 
         np.testing.assert_allclose(
-            vehicle.inertia_tensor_body_kg_m2,
+            inertia_tensor,
             np.diag([0.0085083333333333, 0.0085083333333333, 0.0020166666666667]),
         )
 
@@ -55,6 +59,10 @@ class VehicleParameters3DTests(unittest.TestCase):
                     (0.0, 0.0, 0.0),
                 )
             )
+
+    def test_propeller_radius_must_be_positive(self) -> None:
+        with self.assertRaisesRegex(ValueError, "propeller_radius_m"):
+            VehicleParameters3D(propeller_radius_m=0.0)
 
 
 class Attitude3DTests(unittest.TestCase):
@@ -196,6 +204,65 @@ class Integration3DTests(unittest.TestCase):
         np.testing.assert_allclose(
             result.euler_angles_rad[-1], [0.0, 0.0, 1.5], atol=2e-6
         )
+
+
+class GroundContact3DTests(unittest.TestCase):
+    def test_contact_projection_accounts_for_pose_and_world_horizontal_position(self) -> None:
+        vehicle = VehicleParameters3D(propeller_radius_m=0.14)
+        state = _rest_state(
+            position=(12.0, -7.0, 0.05),
+            quaternion=tuple(quaternion_from_euler(0.4, -0.3, 0.7)),
+        )
+
+        resolved = resolve_ground_contact_3d(state, vehicle, [0.1, -0.08])
+        clearance, _ = ground_contact_geometry_3d(
+            resolved, vehicle, [0.1, -0.08]
+        )
+
+        self.assertGreaterEqual(clearance, -1e-10)
+        self.assertAlmostEqual(clearance, 0.0, places=10)
+        np.testing.assert_array_equal(resolved[:2], state[:2])
+        self.assertGreater(resolved[2], state[2])
+
+    def test_collision_aware_substeps_prevent_high_speed_tunneling(self) -> None:
+        vehicle = VehicleParameters3D()
+        state = _rest_state(
+            position=(25.0, -13.0, 1.0),
+            velocity=(0.0, 0.0, -100.0),
+        )
+
+        result = integrate_free_flight_3d(
+            vehicle,
+            state,
+            [0.0, 0.0, 0.0],
+            duration_s=0.02,
+            output_step_s=0.02,
+        )
+        clearances = [
+            ground_contact_geometry_3d(sample, vehicle)[0]
+            for sample in result.state
+        ]
+
+        self.assertGreaterEqual(min(clearances), -1e-9)
+        self.assertAlmostEqual(result.state[-1, 2], 0.2, places=7)
+        self.assertAlmostEqual(result.state[-1, 5], 0.0, places=7)
+
+    def test_contact_impulse_removes_approach_speed_without_bounce(self) -> None:
+        vehicle = VehicleParameters3D()
+        state = _rest_state(
+            position=(3.0, -2.0, 0.2),
+            velocity=(1.0, -0.5, -4.0),
+        )
+
+        resolved = resolve_ground_contact_3d(state, vehicle)
+        clearance, offset_body = ground_contact_geometry_3d(resolved, vehicle)
+        contact_velocity = resolved[3:6] + np.cross(
+            resolved[10:13], offset_body
+        )
+
+        self.assertAlmostEqual(clearance, 0.0, places=10)
+        self.assertGreaterEqual(contact_velocity[2], -1e-10)
+        self.assertAlmostEqual(contact_velocity[2], 0.0, places=10)
 
 
 if __name__ == "__main__":

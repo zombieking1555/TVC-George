@@ -1,10 +1,9 @@
-"""Free-flight integration for the 3D single-propeller vehicle model."""
+"""Collision-aware integration for the 3D single-propeller vehicle model."""
 
 from dataclasses import dataclass
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.integrate import solve_ivp
 
 from actuators import evaluate_actuator_dynamics_3d
 from attitude import normalize_quaternion, quaternion_to_euler
@@ -12,7 +11,11 @@ from hybrid_controller_3d import HybridNMPCController3D
 from lqr_3d import LQRController3D
 from nmpc_3d import NonlinearMPCController3D
 from parameters import ActuatorParameters3D, SensorConfig3D, VehicleParameters3D
-from physics_3d import STATE_DIMENSION_3D, evaluate_dynamics_3d
+from physics_3d import (
+    STATE_DIMENSION_3D,
+    evaluate_dynamics_3d,
+    resolve_ground_contact_3d,
+)
 from references_3d import ReferenceState3D
 from sensors import SensorSuite3D
 
@@ -78,7 +81,7 @@ def integrate_free_flight_3d(
     relative_tolerance: float = 1e-8,
     absolute_tolerance: float = 1e-10,
 ) -> FreeFlightResult3D:
-    """Integrate a constant [thrust, gimbal_1, gimbal_2] command in free flight."""
+    """Integrate constant [thrust, gimbal_1, gimbal_2] with ground contact."""
     state = np.asarray(initial_state, dtype=float).copy()
     command = np.asarray(control, dtype=float)
     if state.shape != (STATE_DIMENSION_3D,) or not np.all(np.isfinite(state)):
@@ -105,25 +108,93 @@ def integrate_free_flight_3d(
     else:
         sample_times[-1] = duration_s
 
-    solution = solve_ivp(
-        lambda _time_s, value: evaluate_dynamics_3d(
-            value, command, vehicle, gravity_m_s2
-        ).state_derivative,
-        (0.0, duration_s),
-        state,
-        t_eval=sample_times,
-        rtol=relative_tolerance,
-        atol=absolute_tolerance,
-    )
-    if not solution.success:
-        raise RuntimeError(f"3D numerical integration failed: {solution.message}")
-    states = solution.y.T.copy()
-    states[:, 6:10] = np.vstack(
-        [normalize_quaternion(value) for value in states[:, 6:10]]
-    )
-    if states.shape != (sample_times.size, STATE_DIMENSION_3D):
-        raise RuntimeError("3D integration returned an incomplete state history.")
+    state = resolve_ground_contact_3d(state, vehicle, command[1:3])
+    states = np.empty((sample_times.size, STATE_DIMENSION_3D), dtype=float)
+    states[0] = state
+    for index in range(sample_times.size - 1):
+        remaining_s = float(sample_times[index + 1] - sample_times[index])
+        proposed_step_s = min(output_step_s, remaining_s)
+        while remaining_s > 1e-12:
+            step_s = _collision_limited_step_s(
+                state, vehicle, min(proposed_step_s, remaining_s)
+            )
+            full_step = _rk4_step_3d(
+                state, command, vehicle, gravity_m_s2, step_s
+            )
+            half_step = _rk4_step_3d(
+                state, command, vehicle, gravity_m_s2, 0.5 * step_s
+            )
+            half_step = _rk4_step_3d(
+                half_step, command, vehicle, gravity_m_s2, 0.5 * step_s
+            )
+            error = float(np.linalg.norm((half_step - full_step) / 15.0, ord=np.inf))
+            tolerance = absolute_tolerance + relative_tolerance * max(
+                float(np.linalg.norm(state, ord=np.inf)),
+                float(np.linalg.norm(half_step, ord=np.inf)),
+            )
+            if error <= tolerance or step_s <= np.finfo(float).eps * max(
+                1.0, duration_s
+            ):
+                state = half_step
+                state[6:10] = normalize_quaternion(state[6:10])
+                state = resolve_ground_contact_3d(state, vehicle, command[1:3])
+                remaining_s -= step_s
+                if error <= 1e-30:
+                    proposed_step_s = 2.0 * step_s
+                else:
+                    proposed_step_s = step_s * float(
+                        np.clip(0.9 * (tolerance / error) ** 0.2, 0.2, 2.0)
+                    )
+            else:
+                proposed_step_s = step_s * float(
+                    np.clip(0.9 * (tolerance / error) ** 0.2, 0.1, 0.5)
+                )
+        states[index + 1] = state
+    if not np.all(np.isfinite(states)):
+        raise RuntimeError("3D integration returned non-finite states.")
     return FreeFlightResult3D(time_s=sample_times, state=states)
+
+
+def _collision_limited_step_s(
+    state: NDArray[np.float64],
+    vehicle: VehicleParameters3D,
+    maximum_step_s: float,
+) -> float:
+    """Substep quickly enough that rigid-body features cannot skip the ground."""
+    dimensions = np.asarray(vehicle.body_dimensions_body_m, dtype=float)
+    feature_size_m = min(float(np.min(dimensions)), vehicle.propeller_radius_m)
+    center_of_mass = np.asarray(vehicle.center_of_mass_body_m, dtype=float)
+    propulsion_offset = (
+        np.asarray(vehicle.propulsion_point_body_m, dtype=float) - center_of_mass
+    )
+    lever_arm_m = (
+        0.5 * float(np.linalg.norm(dimensions))
+        + float(np.linalg.norm(propulsion_offset))
+        + vehicle.propeller_radius_m
+    )
+    speed_bound_m_s = float(np.linalg.norm(state[3:6])) + (
+        float(np.linalg.norm(state[10:13])) * lever_arm_m
+    )
+    if speed_bound_m_s <= 1e-12:
+        return maximum_step_s
+    return min(maximum_step_s, 0.25 * feature_size_m / speed_bound_m_s)
+
+
+def _rk4_step_3d(
+    state: NDArray[np.float64],
+    command: NDArray[np.float64],
+    vehicle: VehicleParameters3D,
+    gravity_m_s2: float,
+    step_s: float,
+) -> NDArray[np.float64]:
+    derivative = lambda value: evaluate_dynamics_3d(
+        value, command, vehicle, gravity_m_s2
+    ).state_derivative
+    k1 = derivative(state)
+    k2 = derivative(state + 0.5 * step_s * k1)
+    k3 = derivative(state + 0.5 * step_s * k2)
+    k4 = derivative(state + step_s * k3)
+    return state + (step_s / 6.0) * (k1 + 2.0 * k2 + 2.0 * k3 + k4)
 
 
 def run_simulation_3d(
@@ -145,7 +216,7 @@ def run_simulation_3d(
     The plant and first-order actuator states are advanced together with RK4.
     Commands are held between controller updates and integrated using smaller
     internal steps to resolve the fast gimbal/thrust actuator response.
-    This free-flight runner intentionally has no ground-contact model.
+    Contact is resolved inelastically against the horizontal world z=0 plane.
     """
     state = np.asarray(initial_state, dtype=float).copy()
     if state.shape != (STATE_DIMENSION_3D,) or not np.all(np.isfinite(state)):
@@ -224,6 +295,7 @@ def run_simulation_3d(
         actuator_parameters.minimum_gimbal_angle_rad,
         actuator_parameters.maximum_gimbal_angle_rad,
     )
+    state = resolve_ground_contact_3d(state, vehicle, actuator[1:3])
 
     sample_count = int(np.floor(duration_s / simulation_period_s))
     sample_times = simulation_period_s * np.arange(sample_count + 1, dtype=float)
@@ -323,7 +395,7 @@ def run_simulation_3d(
                 command = controller.command(
                     measured_state,
                     measured_actuator[:3],
-                    reference_position_world_m=reference[:3],
+                    reference_state=reference,
                 )
                 mode = "LQR"
             command = np.asarray(command, dtype=float)
@@ -349,7 +421,11 @@ def run_simulation_3d(
         interval_s = float(sample_times[index + 1] - time_s)
         elapsed_s = 0.0
         while elapsed_s < interval_s - 1e-12:
-            step_s = min(integration_step_s, interval_s - elapsed_s)
+            step_s = _collision_limited_step_s(
+                augmented[:STATE_DIMENSION_3D],
+                vehicle,
+                min(integration_step_s, interval_s - elapsed_s),
+            )
             k1 = derivative(augmented, command)
             k2 = derivative(augmented + 0.5 * step_s * k1, command)
             k3 = derivative(augmented + 0.5 * step_s * k2, command)
@@ -358,6 +434,11 @@ def run_simulation_3d(
                 k1 + 2.0 * k2 + 2.0 * k3 + k4
             )
             augmented[6:10] = normalize_quaternion(augmented[6:10])
+            augmented[:STATE_DIMENSION_3D] = resolve_ground_contact_3d(
+                augmented[:STATE_DIMENSION_3D],
+                vehicle,
+                augmented[STATE_DIMENSION_3D + 1 : STATE_DIMENSION_3D + 3],
+            )
             augmented[STATE_DIMENSION_3D] = np.clip(
                 augmented[STATE_DIMENSION_3D],
                 actuator_parameters.minimum_thrust_n,

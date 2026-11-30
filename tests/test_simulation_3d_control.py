@@ -1,14 +1,21 @@
 """Tests for sampled 3D plant, actuator, sensor, and controller integration."""
 
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
+from attitude import quaternion_from_euler
 from hybrid_controller_3d import HybridNMPCController3D
 from evaluation_3d import evaluate_simulation_3d
 from lqr_3d import LQRController3D, design_lqr_3d
 from nmpc_3d import NonlinearMPCController3D
-from parameters import ActuatorParameters3D, VehicleParameters3D
+from parameters import (
+    ActuatorParameters3D,
+    SimulationConfig3D,
+    VehicleParameters3D,
+)
+from physics_3d import ground_contact_geometry_3d
 from references_3d import ReferenceState3D
 from simulation_3d import run_simulation_3d
 
@@ -58,6 +65,82 @@ def _controllers() -> tuple[
 
 
 class ControlledSimulation3DTests(unittest.TestCase):
+    def test_config_preserves_arbitrary_initial_and_reference_states(self) -> None:
+        initial = ReferenceState3D(
+            position_world_m=(1.2, -0.4, 2.0),
+            velocity_world_m_s=(0.2, -0.1, 0.3),
+            attitude_quaternion_wxyz=tuple(
+                quaternion_from_euler(0.3, -0.2, 0.7)
+            ),
+            angular_velocity_body_rad_s=(0.1, -0.2, 0.05),
+        )
+        reference = ReferenceState3D(
+            position_world_m=(-1.0, 0.5, 3.0),
+            velocity_world_m_s=(-0.2, 0.15, 0.0),
+            attitude_quaternion_wxyz=tuple(
+                quaternion_from_euler(-0.15, 0.25, -0.4)
+            ),
+            angular_velocity_body_rad_s=(0.0, 0.1, -0.05),
+        )
+        config = SimulationConfig3D(
+            duration_s=0.05,
+            control_period_s=0.05,
+            initial_state=initial,
+            reference_state=reference,
+            initial_actuator_state=(9.0, 0.03, -0.04),
+        )
+        vehicle, actuators, _, _, _, lqr = _controllers()
+
+        result = run_simulation_3d(
+            vehicle,
+            actuators,
+            config.initial_state.as_array(),
+            config.reference_state,
+            lqr,
+            duration_s=config.duration_s,
+            control_period_s=config.control_period_s,
+            initial_actuator_state=config.initial_actuator_state,
+        )
+
+        np.testing.assert_allclose(result.state[0], initial.as_array())
+        np.testing.assert_allclose(
+            result.reference_state, np.tile(reference.as_array(), (2, 1))
+        )
+        np.testing.assert_allclose(
+            result.actuator_state[0], config.initial_actuator_state
+        )
+        np.testing.assert_allclose(result.euler_angles_rad[0], [0.3, -0.2, 0.7])
+
+    def test_landing_stays_on_ground_without_bounce_or_numerical_drift(self) -> None:
+        vehicle = VehicleParameters3D()
+        actuators = ActuatorParameters3D()
+        _, _, _, _, _, controller = _controllers()
+        initial_state = np.zeros(13, dtype=float)
+        initial_state[2] = 0.5
+        initial_state[5] = -2.0
+        initial_state[6] = 1.0
+
+        with patch.object(LQRController3D, "command", return_value=np.zeros(3)):
+            result = run_simulation_3d(
+                vehicle,
+                actuators,
+                initial_state,
+                ReferenceState3D(position_world_m=(0.0, 0.0, 1.0)),
+                controller,
+                duration_s=0.5,
+                control_period_s=0.01,
+                initial_actuator_state=(0.0, 0.0, 0.0),
+            )
+        clearances = [
+            ground_contact_geometry_3d(state, vehicle)[0]
+            for state in result.state
+        ]
+
+        self.assertGreaterEqual(min(clearances), -1e-9)
+        self.assertAlmostEqual(result.state[-1, 2], 0.2, places=7)
+        self.assertAlmostEqual(result.state[-1, 5], 0.0, places=7)
+        self.assertTrue(np.all(np.isfinite(result.state)))
+
     def test_hybrid_simulation_uses_sensor_measurements_and_transitions(self) -> None:
         vehicle, actuators, hover, equilibrium_input, nmpc, lqr = _controllers()
         controller = HybridNMPCController3D(

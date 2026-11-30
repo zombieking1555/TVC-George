@@ -21,6 +21,7 @@ from control_analysis import (
 )
 from parameters import ActuatorParameters3D, VehicleParameters3D
 from physics_3d import evaluate_dynamics_3d
+from references_3d import ReferenceState3D
 
 LOCAL_STATE_DIMENSION_3D = 15
 LOCAL_STATE_NAMES_3D = (
@@ -151,14 +152,24 @@ class LQRController3D:
         physical_state: ArrayLike,
         actuator_state: ArrayLike,
         reference_position_world_m: ArrayLike | None = None,
+        *,
+        reference_state: ArrayLike | ReferenceState3D | None = None,
     ) -> NDArray[np.float64]:
-        """Return bounded [thrust, gimbal_1, gimbal_2] hover feedback."""
+        """Return bounded feedback to a 3D physical-state reference.
+
+        ``reference_position_world_m`` remains supported for existing callers.
+        Supply ``reference_state`` to track the complete 13-state target.
+        """
         state = np.asarray(physical_state, dtype=float)
         actuator = np.asarray(actuator_state, dtype=float)
         if state.shape != (13,) or not np.all(np.isfinite(state)):
             raise ValueError("physical_state must contain thirteen finite values.")
         if actuator.shape != (3,) or not np.all(np.isfinite(actuator)):
             raise ValueError("actuator_state must contain three finite values.")
+        if reference_position_world_m is not None and reference_state is not None:
+            raise ValueError(
+                "Specify reference_position_world_m or reference_state, not both."
+            )
 
         local_state = np.concatenate(
             (
@@ -171,7 +182,22 @@ class LQRController3D:
             )
         )
         target = self.equilibrium_local_state.copy()
-        if reference_position_world_m is not None:
+        if reference_state is not None:
+            reference = (
+                reference_state.as_array()
+                if isinstance(reference_state, ReferenceState3D)
+                else np.asarray(reference_state, dtype=float)
+            )
+            if reference.shape != (13,) or not np.all(np.isfinite(reference)):
+                raise ValueError("reference_state must contain thirteen finite values.")
+            reference = reference.copy()
+            reference[6:10] = normalize_quaternion(reference[6:10])
+            target[:6] = reference[:6]
+            target[6:9] = quaternion_error_rotation_vector(
+                reference[6:10], self.equilibrium_quaternion
+            )
+            target[9:12] = reference[10:13]
+        elif reference_position_world_m is not None:
             reference = np.asarray(reference_position_world_m, dtype=float)
             if reference.shape != (3,) or not np.all(np.isfinite(reference)):
                 raise ValueError(

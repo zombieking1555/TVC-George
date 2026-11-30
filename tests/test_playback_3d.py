@@ -6,10 +6,11 @@ import numpy as np
 from matplotlib import pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-from attitude import quaternion_from_euler
+from attitude import quaternion_from_euler, quaternion_to_rotation_matrix
 from analysis_3d import plot_results_3d, plot_trajectory_3d
 from parameters import VehicleParameters3D
 from playback_3d import animate_simulation_3d
+from physics_3d import thrust_force_body_3d
 from simulation_3d import SimulationResult3D
 
 
@@ -76,8 +77,27 @@ class Playback3DTests(unittest.TestCase):
         self.assertIsInstance(artists[0], Poly3DCollection)
         self.assertGreater(len(artists[2].get_data_3d()[0]), 3)
         self.assertEqual(len(artists[3].get_data_3d()[0]), 2)
+        actual_arrow = np.array(
+            [
+                artists[3].get_data_3d()[axis][1]
+                - artists[3].get_data_3d()[axis][0]
+                for axis in range(3)
+            ]
+        )
+        final_state = _result().state[-1]
+        final_control = _result().control_input[-1]
+        thrust_world = quaternion_to_rotation_matrix(
+            final_state[6:10]
+        ) @ thrust_force_body_3d(final_control[0], final_control[1:3])
+        self.assertLess(float(actual_arrow @ thrust_world), 0.0)
+        np.testing.assert_allclose(
+            [artists[6].get_data_3d()[axis][0] for axis in range(3)],
+            final_state[:3],
+        )
+        self.assertGreaterEqual(len(figure.axes[0].collections), 2)
         self.assertIn("Controller: LQR", artists[-1].get_text())
         self.assertIn("Gimbal:", artists[-1].get_text())
+        self.assertIn("Gimbal rate:", artists[-1].get_text())
         plt.close(figure)
 
     def test_replay_rejects_invalid_propeller_visual_geometry(self) -> None:

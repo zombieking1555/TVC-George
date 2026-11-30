@@ -5,7 +5,11 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from attitude import quaternion_derivative, quaternion_to_rotation_matrix
+from attitude import (
+    normalize_quaternion,
+    quaternion_derivative,
+    quaternion_to_rotation_matrix,
+)
 from parameters import VehicleParameters3D
 
 StateVector3D = NDArray[np.float64]
@@ -85,6 +89,114 @@ def thrust_torque_about_com_body_3d(
         - np.asarray(vehicle.center_of_mass_body_m, dtype=float)
     )
     return np.cross(arm, force)
+
+
+def ground_contact_geometry_3d(
+    state: ArrayLike,
+    vehicle: VehicleParameters3D,
+    gimbal_angles_rad: ArrayLike = (0.0, 0.0),
+) -> tuple[float, NDArray[np.float64]]:
+    """Return lowest ground clearance and its body-frame COM offset.
+
+    The world ground is the plane z=0. Contact geometry includes the cuboid body
+    and the gimbaled propeller disk.
+    """
+    value = np.asarray(state, dtype=float)
+    if value.shape != (STATE_DIMENSION_3D,) or not np.all(np.isfinite(value)):
+        raise ValueError("state must contain thirteen finite values.")
+    rotation = quaternion_to_rotation_matrix(value[6:10])
+    center_of_mass = np.asarray(vehicle.center_of_mass_body_m, dtype=float)
+    half_dimensions = 0.5 * np.asarray(
+        vehicle.body_dimensions_body_m, dtype=float
+    )
+    corners = np.array(
+        [
+            [x, y, z]
+            for x in (-half_dimensions[0], half_dimensions[0])
+            for y in (-half_dimensions[1], half_dimensions[1])
+            for z in (-half_dimensions[2], half_dimensions[2])
+        ],
+        dtype=float,
+    )
+    corner_offsets = corners - center_of_mass
+    body_index = int(np.argmin(corner_offsets @ rotation[2]))
+    body_offset = corner_offsets[body_index]
+    body_clearance = float(value[2] + rotation[2] @ body_offset)
+
+    gimbal = gimbal_rotation_matrix(gimbal_angles_rad)
+    pivot_offset = (
+        np.asarray(vehicle.propulsion_point_body_m, dtype=float) - center_of_mass
+    )
+    disk_axes_world = rotation @ gimbal[:, :2]
+    vertical_components = disk_axes_world[2]
+    radial_projection = float(np.linalg.norm(vertical_components))
+    disk_offset = pivot_offset.copy()
+    if radial_projection > 1e-12:
+        disk_offset += (
+            -vehicle.propeller_radius_m
+            * (gimbal[:, :2] @ vertical_components)
+            / radial_projection
+        )
+    disk_clearance = float(value[2] + rotation[2] @ disk_offset)
+    if body_clearance <= disk_clearance:
+        return body_clearance, body_offset.copy()
+    return disk_clearance, disk_offset
+
+
+def resolve_ground_contact_3d(
+    state: ArrayLike,
+    vehicle: VehicleParameters3D,
+    gimbal_angles_rad: ArrayLike = (0.0, 0.0),
+    *,
+    contact_tolerance_m: float = 1e-9,
+) -> NDArray[np.float64]:
+    """Project penetration out of the z=0 plane and apply an inelastic impulse."""
+    resolved = np.asarray(state, dtype=float).copy()
+    if resolved.shape != (STATE_DIMENSION_3D,) or not np.all(np.isfinite(resolved)):
+        raise ValueError("state must contain thirteen finite values.")
+    if not np.isfinite(contact_tolerance_m) or contact_tolerance_m < 0.0:
+        raise ValueError("contact_tolerance_m must be finite and non-negative.")
+    resolved[6:10] = normalize_quaternion(resolved[6:10])
+    clearance, contact_offset_body = ground_contact_geometry_3d(
+        resolved, vehicle, gimbal_angles_rad
+    )
+    if clearance < 0.0:
+        resolved[2] -= clearance
+        clearance, contact_offset_body = ground_contact_geometry_3d(
+            resolved, vehicle, gimbal_angles_rad
+        )
+    if clearance > contact_tolerance_m:
+        return resolved
+
+    rotation = quaternion_to_rotation_matrix(resolved[6:10])
+    contact_offset_world = rotation @ contact_offset_body
+    contact_velocity_world = resolved[3:6] + rotation @ np.cross(
+        resolved[10:13], contact_offset_body
+    )
+    normal_velocity = float(contact_velocity_world[2])
+    if normal_velocity >= 0.0:
+        return resolved
+
+    normal = np.array([0.0, 0.0, 1.0], dtype=float)
+    inertia_body = np.asarray(vehicle.inertia_tensor_body_kg_m2, dtype=float)
+    inverse_inertia_world = rotation @ np.linalg.inv(inertia_body) @ rotation.T
+    angular_impulse_axis_world = np.cross(contact_offset_world, normal)
+    effective_inverse_mass = (
+        1.0 / vehicle.mass_kg
+        + angular_impulse_axis_world
+        @ inverse_inertia_world
+        @ angular_impulse_axis_world
+    )
+    impulse_ns = -normal_velocity / effective_inverse_mass
+    resolved[3:6] += normal * impulse_ns / vehicle.mass_kg
+    resolved[10:13] += np.linalg.solve(
+        inertia_body,
+        np.cross(
+            contact_offset_body,
+            rotation.T @ (normal * impulse_ns),
+        ),
+    )
+    return resolved
 
 
 def evaluate_dynamics_3d(

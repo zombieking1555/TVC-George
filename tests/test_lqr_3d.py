@@ -9,6 +9,7 @@ from attitude import normalize_quaternion, quaternion_from_euler, quaternion_to_
 from lqr_3d import design_lqr_3d
 from parameters import ActuatorParameters3D, VehicleParameters3D
 from physics_3d import evaluate_dynamics_3d
+from references_3d import ReferenceState3D
 
 
 def _hover_state(position=(0.0, 0.0, 0.0)) -> np.ndarray:
@@ -155,6 +156,25 @@ class LQR3DTests(unittest.TestCase):
         self.assertTrue(
             np.all(command[1:] <= actuator_parameters.maximum_gimbal_angle_rad)
         )
+
+    def test_controller_accepts_full_13_state_reference(self) -> None:
+        _, _, _, equilibrium_input, controller = _design_controller()
+        reference = ReferenceState3D(
+            position_world_m=(0.2, -0.1, 0.8),
+            velocity_world_m_s=(0.1, -0.05, 0.02),
+            attitude_quaternion_wxyz=tuple(
+                quaternion_from_euler(0.03, -0.04, 0.02)
+            ),
+            angular_velocity_body_rad_s=(0.01, -0.02, 0.005),
+        )
+
+        command = controller.command(
+            reference.as_array(),
+            equilibrium_input,
+            reference_state=reference,
+        )
+
+        np.testing.assert_allclose(command, equilibrium_input)
 
     def test_small_nonlinear_perturbations_decay_except_uncontrolled_yaw(self) -> None:
         vehicle, actuator_parameters, hover, equilibrium_input, controller = (

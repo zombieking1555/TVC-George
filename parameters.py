@@ -5,8 +5,10 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import NDArray
 
+from attitude import quaternion_from_euler
 from controller import StateFeedbackController
 from references import ReferenceTrajectory
+from references_3d import ReferenceState3D
 
 Vector2 = NDArray[np.float64]
 Vector3 = NDArray[np.float64]
@@ -76,6 +78,7 @@ class VehicleParameters3D:
     body_dimensions_body_m: tuple[float, float, float] = (0.11, 0.11, 0.30)
     center_of_mass_body_m: tuple[float, float, float] = (0.0, 0.0, 0.0)
     propulsion_point_body_m: tuple[float, float, float] = (0.0, 0.0, -0.20)
+    propeller_radius_m: float = 0.11
     inertia_tensor_body_kg_m2: tuple[
         tuple[float, float, float],
         tuple[float, float, float],
@@ -88,6 +91,8 @@ class VehicleParameters3D:
         dimensions = _vector3(self.body_dimensions_body_m, "body_dimensions_body_m")
         if np.any(dimensions <= 0.0):
             raise ValueError("body_dimensions_body_m values must be greater than zero.")
+        if not np.isfinite(self.propeller_radius_m) or self.propeller_radius_m <= 0.0:
+            raise ValueError("propeller_radius_m must be finite and greater than zero.")
         center_of_mass = _vector3(
             self.center_of_mass_body_m, "center_of_mass_body_m"
         )
@@ -759,6 +764,71 @@ class SimulationConfig:
             raise ValueError("Initial angles, angular velocity, and gimbal angle must be finite.")
         _vector2(self.initial_position_world_m, "initial_position_world_m")
         _vector2(self.initial_velocity_world_m_s, "initial_velocity_world_m_s")
+
+
+@dataclass(frozen=True)
+class SimulationConfig3D:
+    """3D initial/reference states and sampled-simulation settings."""
+
+    duration_s: float = 8.0
+    control_period_s: float = 0.05
+    integration_step_s: float = 0.005
+    lqr_control_period_s: float = 0.01
+    gravity_m_s2: float = 9.81
+    nmpc_horizon_steps: int = 6
+    nmpc_control_hold_steps: int = 2
+    nmpc_max_iterations: int = 8
+    initial_state: ReferenceState3D = field(
+        default_factory=lambda: ReferenceState3D(
+            position_world_m=(0.04, -0.03, 0.0),
+            velocity_world_m_s=(0.00, 0.00, 0.00),
+            attitude_quaternion_wxyz=tuple(
+                quaternion_from_euler(0.0, 0.00, 0.05)
+            ),
+            angular_velocity_body_rad_s=(0.01, -0.01, 0.005),
+        )
+    )
+    reference_state: ReferenceState3D = field(
+        default_factory=lambda: ReferenceState3D(
+            position_world_m=(0.0, 0.0, 1.0)
+        )
+    )
+    initial_actuator_state: tuple[float, float, float] = (9.81, 0.0, 0.0)
+    sensor_config: SensorConfig3D = field(default_factory=SensorConfig3D)
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("duration_s", self.duration_s),
+            ("control_period_s", self.control_period_s),
+            ("integration_step_s", self.integration_step_s),
+            ("lqr_control_period_s", self.lqr_control_period_s),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and greater than zero.")
+        if not np.isfinite(self.gravity_m_s2) or self.gravity_m_s2 < 0.0:
+            raise ValueError("gravity_m_s2 must be finite and non-negative.")
+        if self.nmpc_horizon_steps < 2:
+            raise ValueError("nmpc_horizon_steps must be at least two.")
+        if self.nmpc_control_hold_steps < 1:
+            raise ValueError("nmpc_control_hold_steps must be positive.")
+        if self.nmpc_max_iterations < 1:
+            raise ValueError("nmpc_max_iterations must be positive.")
+        if not isinstance(self.initial_state, ReferenceState3D):
+            raise ValueError("initial_state must be a ReferenceState3D.")
+        if not isinstance(self.reference_state, ReferenceState3D):
+            raise ValueError("reference_state must be a ReferenceState3D.")
+        actuator_state = np.asarray(self.initial_actuator_state, dtype=float)
+        if actuator_state.shape != (3,) or not np.all(np.isfinite(actuator_state)):
+            raise ValueError(
+                "initial_actuator_state must contain finite thrust and two gimbal angles."
+            )
+        object.__setattr__(
+            self,
+            "initial_actuator_state",
+            tuple(float(value) for value in actuator_state),
+        )
+        if not isinstance(self.sensor_config, SensorConfig3D):
+            raise ValueError("sensor_config must be a SensorConfig3D.")
 
 
 def simulation_profile(name: str, **overrides: object) -> SimulationConfig:

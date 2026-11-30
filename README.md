@@ -9,8 +9,12 @@ gimbal slew-rate and acceleration limits, and configurable response lags.
 
 The original planar API remains the default. Run `python main.py --3d` for the
 sampled 3D single-propeller simulation, using sensor measurements, NMPC-to-LQR
-handoff, 3D evaluation, CSV logging, plots, and replay. The 3D runner is
-free-flight only and does not model ground contact or estimator dynamics.
+handoff when the reference is a static upright hover, 3D evaluation, CSV
+logging, plots, replay, and hard ground contact. Edit `SIMULATION_3D_CONFIG`
+in `main.py` to set the 3D initial state, complete 13-component reference,
+initial thrust/gimbal angles, timing, gravity, sensor settings, and NMPC
+settings. Non-hover velocity or attitude references use the full-state NMPC
+controller without an LQR handoff.
 
 ## Setup and run
 
@@ -42,7 +46,7 @@ python -m unittest discover -s tests -v
 - `main.py` configures and runs the NMPC simulation, plots, CSV export, and
   playback using the mild imperfection profile by default.
 - `parameters.py` defines SI-unit vehicle properties, initial conditions, and
-  simulation inputs.
+  2D/3D simulation inputs, including `SimulationConfig3D`.
 - `controller.py` defines angle wrapping and the state-feedback controller
   protocol.
 - `actuators.py` shares actuator response equations between simulation and
@@ -59,13 +63,15 @@ python -m unittest discover -s tests -v
   `xdot=f(x,u)`, forces, and torque.
 - `attitude.py` provides scalar-first unit-quaternion operations for body-to-
   world attitude propagation and Euler-angle display conversion.
-- `physics_3d.py` evaluates the 13-state six-degree-of-freedom model for one
-  thrust source and two nested gimbal axes.
-- `simulation_3d.py` integrates fixed-input 3D free flight with adaptive
-  `solve_ivp` and sampled controller/actuator runs with RK4.
+- `physics_3d.py` evaluates the 13-state six-degree-of-freedom model and the
+  cuboid/propeller-disk contact geometry for one thrust source and two nested
+  gimbal axes.
+- `simulation_3d.py` integrates fixed-input and sampled 3D runs with
+  collision-aware substeps and inelastic ground contact.
 - `analysis_3d.py` plots 3D state, control, and trajectory histories.
 - `evaluation_3d.py` reports 3D tracking error and controller handoff metrics.
-- `playback_3d.py` animates the vehicle, gimbal, thrust vector, and trajectories.
+- `playback_3d.py` animates the vehicle, ground, center of mass, opposite-thrust
+  direction, gimbal, and trajectories.
 - `references.py` defines static reference states and time-varying reference
   helpers.
 - `control_analysis.py` computes equilibria residuals, numerical linearization,
@@ -148,6 +154,13 @@ The 3D extension uses right-handed body and world axes `(x,y,z)`, with world
 velocity is expressed in body axes. The 13-state order is
 `[position_world(3), velocity_world(3), quaternion_wxyz, angular_velocity_body(3)]`;
 the control order is exactly `[thrust, gimbal_1, gimbal_2]`.
+The physical ground is the world plane `z=0`; body and propeller geometry are
+constrained to remain at or above it. Contact removes only inward normal
+velocity using an inelastic impulse and has no bounce or friction. The
+collision solver checks contact after velocity- and angular-rate-limited RK4
+substeps, and projects any integration penetration back to the plane. Ground
+contact geometry is invariant to world x/y translation and uses the configured
+body orientation, dimensions, and propeller disk radius.
 
 The gimbal is a nested pair of orthogonal axes with
 `R_gimbal = R_y(alpha) R_x(beta)`. Positive first-axis angle preserves the
@@ -165,7 +178,9 @@ line passes through the COM and generates zero moment. Gimbaling produces
 moments only through the actual nonzero cross product; no extra control torque
 is invented. The 3D cuboid geometry is `(0.11,0.11,0.30) m`; the preserved
 propeller force point is 0.05 m below its lower face, representing the external
-gimbal/propeller assembly. The cuboid inertia estimate assumes its COM is at
+gimbal/propeller assembly. The propeller disk radius defaults to `0.11 m` and
+is configurable as `VehicleParameters3D.propeller_radius_m`; it is used by
+both contact geometry and replay. The cuboid inertia estimate assumes its COM is at
 the body origin; an offset COM therefore requires an explicitly supplied
 inertia tensor.
 The 3D default inertia is the uniform-cuboid estimate
@@ -178,9 +193,25 @@ kinematics use body angular velocity and normalize the quaternion for rotations
 and at integrated output samples. Propeller reaction torque is treated as exactly counteracted for now, as
 requested; no independent yaw actuator is introduced. Yaw therefore has no
 direct restoring control in this Stage 1 model. `integrate_free_flight_3d`
-provides adaptive fixed-command integration. `run_simulation_3d`, added in
-Stage 6, advances the controlled plant and actuators together at controller
-sample times. Neither runner includes 3D ground contact.
+provides adaptive fixed-command integration with ground contact.
+`run_simulation_3d` advances the controlled plant and actuators together at
+controller sample times, with the same ground constraint.
+
+`SimulationConfig3D` defaults to an 8 s run, 0.05 s NMPC sampling, 0.01 s LQR
+sampling, 0.005 s maximum integration substeps, and 9.81 m/s² gravity. Its
+initial physical state is position `(0.04,-0.03,0.98) m`, velocity
+`(0.03,-0.02,0.04) m/s`, Euler attitude `(0.015,-0.025,0.05) rad`, and body
+rate `(0.01,-0.01,0.005) rad/s`. The default reference is a stationary identity
+attitude at `(0,0,1) m`; initial actuator values are `(9.81 N, 0, 0)`.
+The default 3D vehicle is 1 kg with body dimensions `(0.11,0.11,0.30) m` and
+propeller radius `0.11 m`; the two gimbal limits are ±15 degrees, each with a
+0.05 s response lag and a 2.6 rad/s rate limit. Controller prediction defaults
+are a six-step horizon, two-step control hold, and eight optimizer iterations.
+
+The 3D actuator model's integrated states are thrust and the two gimbal
+angles. Gimbal angular rates are derived from the first-order/rate-limited
+actuator dynamics and recorded by the sensor/result workflow; they are not
+independently initialized actuator states.
 
 ## Stage 2 3D sensors
 
@@ -224,9 +255,10 @@ Attitude error is a three-component rotation vector relative to the operating
 quaternion, avoiding the redundant fourth quaternion coordinate in the Riccati
 problem. The command order remains `[thrust, gimbal_1, gimbal_2]`. `Q` is
 15×15 and `R` is 3×3. `LQRController3D.command` accepts the physical 13-state,
-actual actuator state `[thrust, gimbal_1, gimbal_2]`, and an optional static
-world-position reference. Pass measured or estimated state values; the
-controller has no connection to simulation ground truth.
+actual actuator state `[thrust, gimbal_1, gimbal_2]`, and either a complete
+13-state reference or the legacy world-position-only reference. Pass measured
+or estimated state values; the controller has no connection to simulation
+ground truth.
 
 The default upright hover is `T = mass * gravity`, with zero gimbal angles.
 For the default propulsion point directly below the center of mass, the thrust
@@ -289,8 +321,8 @@ sensor measurement). When gimbal rates are not
 provided, they are estimated from the current actuator positions, the last
 NMPC target, and the configured first-order actuator model. If clearance is
 not supplied, the controller estimates it against the world z=0 ground plane
-using the oriented body bounds and the configured propulsion point.
-This estimate does not include a propeller swept-disc radius.
+using the same oriented body and gimbaled propeller-disk geometry as the
+physical contact solver.
 
 After qualification, the first LQR update reproduces the last NMPC command
 exactly, then blends toward LQR over the configured number of updates. The
@@ -316,14 +348,16 @@ python main.py --3d
 
 `run_simulation_3d` samples `SensorSuite3D`, passes its measured physical and
 actuator state to the selected controller, and advances the six-degree-of-
-freedom plant and three actuators together with RK4. The demo keeps NMPC at
-50 ms and updates LQR at 10 ms after handoff; the hybrid runner requires the
-LQR period to evenly subdivide the NMPC period. Commands are held between
-updates, and evaluation counts only actual controller updates. The result
-retains true state, reference,
-measured state, actual and commanded thrust/gimbal values, controller mode,
-net force, and body torque in separate histories. The default 2D `main.py`
-execution remains the same.
+freedom plant and three actuators together with RK4 and collision-limited
+substeps. Contact applies an inelastic, frictionless normal impulse, so the
+vehicle cannot pass through z=0 or bounce off it. The default demo keeps NMPC
+at 50 ms and updates LQR at 10 ms after handoff; the hybrid runner requires the
+LQR period to evenly subdivide the NMPC period. Non-hover references remain on
+full-state NMPC. Commands are held between updates, and evaluation counts only
+actual controller updates. The result retains true state, reference, measured
+state, actual and commanded thrust/gimbal values, controller mode, net force,
+and body torque in separate histories. The default 2D `main.py` execution
+remains the same.
 
 `evaluate_simulation_3d` reports per-axis and vector position/velocity RMSE,
 quaternion attitude error, maximum body angular speed, and NMPC-to-LQR handoff
@@ -331,16 +365,18 @@ time. `plot_results_3d` displays 3-axis position, velocity, Euler attitude,
 angular rates, thrust, gimbal angles, and controller phases.
 `plot_trajectory_3d` overlays actual and reference paths.
 `animate_simulation_3d` replays the cuboid body, gimbal/propeller ring, thrust
-vector, actual/reference trajectories, controller mode, and live state values.
+direction arrow opposite the applied thrust, center-of-mass marker,
+ground plane, actual/reference trajectories, controller mode, and live state
+values.
 The 3D CSV export preserves quaternion attitude and includes derived Euler
 angles, references, measurements, actuators, commands, forces, torques, and
 controller mode sampled at 30 Hz.
 
-The controlled 3D runner is still a free-flight model: it does not simulate
-ground impact/contact, and it does not include a 3D EKF or live LQR continuation.
-Sensor noise can be configured through `SensorConfig3D`; the default demo uses
-ideal measurements. The original 2D simulation, CSV schema, graphing, and
-playback remain available without the `--3d` option.
+The controlled 3D runner does not include a 3D EKF or a live LQR continuation
+after the recorded run. Sensor noise can be configured through
+`SensorConfig3D`; the default demo uses ideal measurements. The original 2D
+simulation, CSV schema, graphing, and playback remain available without the
+`--3d` option.
 
 ## References, operating points, and controllability
 
@@ -581,10 +617,10 @@ are shown in the readout.
   bounds in its finite-horizon optimization. Its numerical optimizer can stop
   at its iteration limit and its finite prediction horizon provides no global
   stability proof; simulation metrics remain the measure of performance.
-- There is no drag, lift, wind, ground contact, collision, or other
-  aerodynamic or environmental force.
+- The planar model has no drag, lift, wind, friction, or other aerodynamic
+  force. Its ground plane uses ideal inelastic contact; the 3D model uses the
+  same no-bounce, frictionless contact convention.
 - The propulsion force is applied at a fixed point on the body. Propeller
   reaction torque and gyroscopic effects are omitted.
-- This model is for learning and investigating the simplified equations, not
-  flight prediction or hardware control. PyVista and 3D six-degree-of-freedom
-  dynamics are intentionally deferred.
+- These simplified models are for learning and investigating the equations,
+  not flight prediction or hardware control.

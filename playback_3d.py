@@ -53,7 +53,7 @@ def animate_simulation_3d(
     *,
     show: bool = True,
     playback_fps: int = PLAYBACK_FPS,
-    propeller_radius_m: float = 0.11,
+    propeller_radius_m: float | None = None,
 ) -> tuple[Figure, FuncAnimation]:
     """Replay the 3D body, gimbal, thrust vector, trajectory, and controller."""
     if result.time_s.ndim != 1 or result.time_s.size < 2:
@@ -68,6 +68,7 @@ def animate_simulation_3d(
     if (
         result.state.shape != (count_samples, 13)
         or result.reference_state.shape != (count_samples, 13)
+        or result.measured_actuator_state.shape != (count_samples, 5)
         or result.control_input.shape != (count_samples, 3)
         or result.controller_mode.shape != (count_samples,)
     ):
@@ -77,10 +78,13 @@ def animate_simulation_3d(
         for history in (
             result.state,
             result.reference_state,
+            result.measured_actuator_state,
             result.control_input,
         )
     ):
         raise ValueError("3D playback histories must contain only finite values.")
+    if propeller_radius_m is None:
+        propeller_radius_m = vehicle.propeller_radius_m
     if not np.isfinite(propeller_radius_m) or propeller_radius_m <= 0.0:
         raise ValueError("propeller_radius_m must be finite and positive.")
     times_s = frame_times(float(result.time_s[-1]), playback_fps)
@@ -120,13 +124,30 @@ def animate_simulation_3d(
     body_origin = _line3d(axis, [], [], [], color="dimgray", linewidth=1.5)
     propeller_ring = _line3d(axis, [], [], [], color="tab:purple", linewidth=2.0)
     thrust_vector = _line3d(
-        axis, [], [], [], color="tab:red", linewidth=2.5, label="Thrust"
+        axis,
+        [],
+        [],
+        [],
+        color="tab:red",
+        linewidth=2.5,
+        label="Opposite thrust",
     )
-    thrust_tip = _line3d(
-        axis, [], [], [], "o", color="tab:red", markersize=4
+    thrust_head_left = _line3d(
+        axis, [], [], [], color="tab:red", linewidth=2.0
+    )
+    thrust_head_right = _line3d(
+        axis, [], [], [], color="tab:red", linewidth=2.0
     )
     center_of_mass = _line3d(
-        axis, [], [], [], "o", color="black", label="COM"
+        axis,
+        [],
+        [],
+        [],
+        "o",
+        color="gold",
+        markeredgecolor="black",
+        markersize=8,
+        label="Center of mass",
     )
     trajectory = _line3d(
         axis, [], [], [], color="tab:blue", linewidth=1.5, label="Actual path"
@@ -176,7 +197,7 @@ def animate_simulation_3d(
         ground_y,
         np.zeros_like(ground_x),
         color="saddlebrown",
-        alpha=0.08,
+        alpha=0.18,
         shade=False,
     )
 
@@ -201,6 +222,17 @@ def animate_simulation_3d(
             [
                 np.interp(time_s, result.time_s, result.control_input[:, column])
                 for column in range(3)
+            ],
+            dtype=float,
+        )
+        gimbal_rates = np.array(
+            [
+                np.interp(
+                    time_s,
+                    result.time_s,
+                    result.measured_actuator_state[:, column],
+                )
+                for column in range(3, 5)
             ],
             dtype=float,
         )
@@ -241,19 +273,42 @@ def animate_simulation_3d(
         center_of_mass.set_data_3d([state[0]], [state[1]], [state[2]])
 
         thrust_body = thrust_force_body_3d(controls[0], controls[1:3])
-        thrust_world = rotation @ thrust_body
+        opposite_thrust_world = -(rotation @ thrust_body)
         thrust_endpoint = (
             propulsion_world
-            + THRUST_ARROW_SCALE_M_PER_N_3D * thrust_world
+            + THRUST_ARROW_SCALE_M_PER_N_3D * opposite_thrust_world
         )
         thrust_vector.set_data_3d(
             [propulsion_world[0], thrust_endpoint[0]],
             [propulsion_world[1], thrust_endpoint[1]],
             [propulsion_world[2], thrust_endpoint[2]],
         )
-        thrust_tip.set_data_3d(
-            [thrust_endpoint[0]], [thrust_endpoint[1]], [thrust_endpoint[2]]
-        )
+        arrow_length = float(np.linalg.norm(thrust_endpoint - propulsion_world))
+        if arrow_length > 1e-12:
+            arrow_direction = (thrust_endpoint - propulsion_world) / arrow_length
+            reference_axis = np.array(
+                [0.0, 0.0, 1.0]
+                if abs(arrow_direction[2]) < 0.9
+                else [0.0, 1.0, 0.0],
+                dtype=float,
+            )
+            side = np.cross(arrow_direction, reference_axis)
+            side /= np.linalg.norm(side)
+            arrow_base = thrust_endpoint - 0.22 * arrow_length * arrow_direction
+            arrow_width = 0.10 * arrow_length
+            for head, sign in (
+                (thrust_head_left, -1.0),
+                (thrust_head_right, 1.0),
+            ):
+                endpoint = arrow_base + sign * arrow_width * side
+                head.set_data_3d(
+                    [thrust_endpoint[0], endpoint[0]],
+                    [thrust_endpoint[1], endpoint[1]],
+                    [thrust_endpoint[2], endpoint[2]],
+                )
+        else:
+            thrust_head_left.set_data_3d([], [], [])
+            thrust_head_right.set_data_3d([], [], [])
         included = result.time_s <= time_s
         past_positions = result.state[included, :3]
         path = np.vstack((past_positions, state[:3]))
@@ -273,14 +328,17 @@ def animate_simulation_3d(
             f"{state[12]: .2f}] rad/s\n"
             f"Thrust: {controls[0]:.2f} N\n"
             f"Gimbal: [{np.rad2deg(controls[1]): .2f}, "
-            f"{np.rad2deg(controls[2]): .2f}] deg"
+            f"{np.rad2deg(controls[2]): .2f}] deg\n"
+            f"Gimbal rate: [{np.rad2deg(gimbal_rates[0]): .2f}, "
+            f"{np.rad2deg(gimbal_rates[1]): .2f}] deg/s"
         )
         return (
             body,
             body_origin,
             propeller_ring,
             thrust_vector,
-            thrust_tip,
+            thrust_head_left,
+            thrust_head_right,
             center_of_mass,
             trajectory,
             reference_path,

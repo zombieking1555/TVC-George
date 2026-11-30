@@ -22,8 +22,8 @@ _AUGMENTED_STATE_DIMENSION_3D = 16
 class NMPCWeights3D:
     """Non-negative weights for tracking and regularizing a 3D control horizon."""
 
-    position: tuple[float, float, float] = (20.0, 20.0, 30.0)
-    velocity: tuple[float, float, float] = (6.0, 6.0, 10.0)
+    position: tuple[float, float, float] = (100.0, 100.0, 200.0)
+    velocity: tuple[float, float, float] = (15.0, 15.0, 20.0)
     attitude: tuple[float, float, float] = (20.0, 20.0, 0.0)
     angular_velocity: tuple[float, float, float] = (4.0, 4.0, 0.0)
     actuator: tuple[float, float, float] = (0.2, 0.5, 0.5)
