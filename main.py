@@ -9,11 +9,11 @@ from analysis_3d import plot_results_3d, plot_trajectory_3d
 from csv_export import save_simulation_3d_csv
 from evaluation_3d import evaluate_simulation_3d
 from hybrid_controller_3d import HybridNMPCController3D
-from lqr_3d import design_lqr_3d
+from lqr_3d import LQRConfig3D, design_lqr_3d
 from nmpc_3d import NonlinearMPCController3D
-from parameters import VehicleParameters3D, simulation_profile_3d
+from physics_3d import VehicleParameters3D
 from playback_3d import animate_simulation_3d
-from simulation_3d import run_simulation_3d
+from simulation_3d import run_simulation_3d, simulation_profile_3d
 
 SIMULATION_3D_CONFIG = simulation_profile_3d("mild")
 
@@ -46,25 +46,18 @@ def main() -> None:
         max_iterations=simulation_config.nmpc_max_iterations,
         gravity_m_s2=gravity_m_s2,
     )
-    q = np.diag(
-        [
-            10.0, 10.0, 20.0,
-            8.0, 8.0, 12.0,
-            30.0, 30.0, 0.0,
-            5.0, 5.0, 0.0,
-            0.3, 1.0, 1.0,
-        ]
-    )
-    r = np.diag([2.0, 0.5, 0.5])
+    lqr_config = LQRConfig3D()
     lqr = design_lqr_3d(
         vehicle,
         hover,
         equilibrium_command,
         equilibrium_command,
-        q,
-        r,
+        lqr_config.q_matrix,
+        lqr_config.r_matrix,
         actuators,
         gravity_m_s2,
+        equilibrium_tolerance=lqr_config.equilibrium_tolerance,
+        rank_tolerance=lqr_config.rank_tolerance,
     )
     reference_quaternion = reference.as_array()[6:10]
     hybrid_compatible_reference = (

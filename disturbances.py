@@ -5,7 +5,57 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from parameters import DisturbanceConfig
+
+@dataclass(frozen=True)
+class DisturbanceConfig:
+    """External world-frame forces and body torque applied by the plant."""
+
+    enabled: bool = False
+    constant_force_world_n: tuple[float, float] = (0.0, 0.0)
+    periodic_force_amplitude_world_n: tuple[float, float] = (0.0, 0.0)
+    periodic_force_period_s: float = 10.0
+    constant_torque_nm: float = 0.0
+    periodic_torque_amplitude_nm: float = 0.0
+    periodic_torque_period_s: float = 10.0
+    stochastic_force_std_n: tuple[float, float] = (0.0, 0.0)
+    stochastic_torque_std_nm: float = 0.0
+    stochastic_update_frequency_hz: float = 10.0
+    random_seed: int = 0
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("constant_force_world_n", self.constant_force_world_n),
+            ("periodic_force_amplitude_world_n", self.periodic_force_amplitude_world_n),
+            ("stochastic_force_std_n", self.stochastic_force_std_n),
+        ):
+            vector = np.asarray(value, dtype=float)
+            if vector.shape != (2,) or not np.all(np.isfinite(vector)):
+                raise ValueError(f"{name} must contain two finite values.")
+            if name == "stochastic_force_std_n" and np.any(vector < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
+        for name, value in (
+            ("periodic_force_period_s", self.periodic_force_period_s),
+            ("periodic_torque_period_s", self.periodic_torque_period_s),
+            ("stochastic_update_frequency_hz", self.stochastic_update_frequency_hz),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and positive.")
+        for name, value in (
+            ("constant_torque_nm", self.constant_torque_nm),
+            ("periodic_torque_amplitude_nm", self.periodic_torque_amplitude_nm),
+            ("stochastic_torque_std_nm", self.stochastic_torque_std_nm),
+        ):
+            if not np.isfinite(value) or (
+                name == "stochastic_torque_std_nm" and value < 0.0
+            ):
+                expectation = (
+                    "finite and non-negative"
+                    if name == "stochastic_torque_std_nm"
+                    else "finite"
+                )
+                raise ValueError(f"{name} must be {expectation}.")
+        if not isinstance(self.random_seed, int) or self.random_seed < 0:
+            raise ValueError("random_seed must be a non-negative integer.")
 
 
 @dataclass(frozen=True)

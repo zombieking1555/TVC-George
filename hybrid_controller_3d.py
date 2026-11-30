@@ -1,6 +1,7 @@
 """Qualified, bumpless NMPC-to-LQR handoff for the 3D vehicle."""
 
 from collections import deque
+from dataclasses import dataclass
 from time import perf_counter
 
 import numpy as np
@@ -15,6 +16,24 @@ from lqr_3d import LQRController3D
 from nmpc_3d import NonlinearMPCController3D
 from physics_3d import ground_contact_geometry_3d
 from references_3d import ReferenceState3D
+
+
+@dataclass(frozen=True)
+class HybridHandoffConfig3D:
+    """Qualification tolerances and bumpless-blending settings for NMPC→LQR handoff."""
+
+    position_tolerance_m: float = 0.05
+    velocity_tolerance_m_s: float = 0.16
+    attitude_tolerance_rad: float = np.deg2rad(5.0)
+    yaw_envelope_tolerance_rad: float = np.deg2rad(15.0)
+    angular_velocity_tolerance_rad_s: float = 0.15
+    airborne_clearance_m: float = 0.01
+    actuator_thrust_tolerance_n: float = 0.5
+    actuator_gimbal_tolerance_rad: float = np.deg2rad(1.0)
+    actuator_rate_tolerance_rad_s: float = 0.1
+    consecutive_updates: int = 5
+    bumpless_updates: int = 5
+    lqr_control_period_s: float | None = None
 
 
 class HybridNMPCController3D:

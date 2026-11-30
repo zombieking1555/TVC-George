@@ -7,7 +7,11 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.linalg import solve_continuous_are
 
-from actuators import evaluate_actuator_dynamics_3d, normalize_actuator_state_3d
+from actuators import (
+    ActuatorParameters3D,
+    evaluate_actuator_dynamics_3d,
+    normalize_actuator_state_3d,
+)
 from attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
@@ -19,8 +23,7 @@ from control_analysis import (
     controllability_analysis,
     linearize_system,
 )
-from parameters import ActuatorParameters3D, VehicleParameters3D
-from physics_3d import evaluate_dynamics_3d
+from physics_3d import VehicleParameters3D, evaluate_dynamics_3d
 from references_3d import ReferenceState3D
 
 LOCAL_STATE_DIMENSION_3D = 17
@@ -48,6 +51,41 @@ _STATE_SCALE_3D = np.array(
     [1.0] * 6 + [0.1] * 3 + [1.0] * 4 + [0.1] * 4, dtype=float
 )
 _INPUT_SCALE_3D = np.array([1.0, 0.1, 0.1], dtype=float)
+
+
+@dataclass(frozen=True)
+class LQRConfig3D:
+    """Default Q/R diagonal weights and numerical design tolerances for 3D LQR."""
+
+    q_diagonal: tuple[float, ...] = (
+        10.0, 10.0, 20.0,
+        8.0, 8.0, 12.0,
+        30.0, 30.0, 0.0,
+        5.0, 5.0, 0.0,
+        0.3, 1.0, 1.0,
+        1.0, 1.0,
+    )
+    r_diagonal: tuple[float, float, float] = (2.0, 0.5, 0.5)
+    equilibrium_tolerance: float = 1e-8
+    rank_tolerance: float | None = None
+
+    def __post_init__(self) -> None:
+        q = np.asarray(self.q_diagonal, dtype=float)
+        r = np.asarray(self.r_diagonal, dtype=float)
+        if q.shape not in ((15,), (17,)) or not np.all(np.isfinite(q)) or np.any(q < 0.0):
+            raise ValueError("q_diagonal must contain 15 or 17 finite non-negative values.")
+        if r.shape != (3,) or not np.all(np.isfinite(r)) or np.any(r <= 0.0):
+            raise ValueError("r_diagonal must contain three finite positive values.")
+        if not np.isfinite(self.equilibrium_tolerance) or self.equilibrium_tolerance <= 0.0:
+            raise ValueError("equilibrium_tolerance must be finite and positive.")
+
+    @property
+    def q_matrix(self) -> NDArray[np.float64]:
+        return np.diag(self.q_diagonal)
+
+    @property
+    def r_matrix(self) -> NDArray[np.float64]:
+        return np.diag(self.r_diagonal)
 
 
 def _rotation_vector_to_quaternion(rotation_vector: NDArray[np.float64]) -> NDArray[np.float64]:

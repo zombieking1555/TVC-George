@@ -121,3 +121,37 @@ def quaternion_derivative(
     if omega.shape != (3,) or not np.all(np.isfinite(omega)):
         raise ValueError("angular_velocity_body_rad_s must contain three finite values.")
     return 0.5 * quaternion_multiply(q, np.array([0.0, *omega], dtype=float))
+
+
+def interpolate_quaternion(
+    time_s: NDArray[np.float64],
+    quaternions: NDArray[np.float64],
+    sample_time_s: float,
+) -> Quaternion:
+    """Interpolate a normalized quaternion at one sample time (NLERP)."""
+    upper = min(
+        int(np.searchsorted(time_s, sample_time_s, side="right")),
+        time_s.size - 1,
+    )
+    lower = max(upper - 1, 0)
+    first = quaternions[lower]
+    second = quaternions[upper].copy()
+    if float(first @ second) < 0.0:
+        second = -second
+    interval = time_s[upper] - time_s[lower]
+    fraction = 0.0 if interval <= 0.0 else (sample_time_s - time_s[lower]) / interval
+    return normalize_quaternion((1.0 - fraction) * first + fraction * second)
+
+
+def interpolate_quaternion_series(
+    time_s: NDArray[np.float64],
+    quaternions: NDArray[np.float64],
+    sample_times: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    """Interpolate a sequence of normalized quaternions across sample_times."""
+    sampled = np.empty((sample_times.size, 4), dtype=float)
+    for index, sample_time in enumerate(sample_times):
+        sampled[index] = interpolate_quaternion(
+            time_s, quaternions, float(sample_time)
+        )
+    return sampled

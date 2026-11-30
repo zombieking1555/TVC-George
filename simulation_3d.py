@@ -1,27 +1,157 @@
 """Collision-aware integration for the 3D single-propeller vehicle model."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
 from actuators import (
+    ActuatorParameters3D,
     constrain_actuator_state_3d,
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
-from attitude import normalize_quaternion, quaternion_to_euler
+from attitude import (
+    normalize_quaternion,
+    quaternion_from_euler,
+    quaternion_to_euler,
+)
 from hybrid_controller_3d import HybridNMPCController3D
 from lqr_3d import LQRController3D
 from nmpc_3d import NonlinearMPCController3D
-from parameters import ActuatorParameters3D, SensorConfig3D, VehicleParameters3D
 from physics_3d import (
     STATE_DIMENSION_3D,
+    VehicleParameters3D,
     evaluate_dynamics_3d,
     resolve_ground_contact_3d,
 )
 from references_3d import ReferenceState3D
-from sensors import SensorSuite3D
+from sensors import SensorConfig3D, SensorSuite3D
+
+
+@dataclass(frozen=True)
+class SimulationConfig3D:
+    """3D initial/reference states and sampled-simulation settings."""
+
+    duration_s: float = 8.0
+    control_period_s: float = 0.05
+    integration_step_s: float = 0.005
+    lqr_control_period_s: float = 0.01
+    gravity_m_s2: float = 9.81
+    nmpc_horizon_steps: int = 6
+    nmpc_control_hold_steps: int = 2
+    nmpc_max_iterations: int = 8
+    initial_state: ReferenceState3D = field(
+        default_factory=lambda: ReferenceState3D(
+            position_world_m=(0.04, -0.03, 0.0),
+            velocity_world_m_s=(0.00, 0.00, 0.00),
+            attitude_quaternion_wxyz=tuple(
+                quaternion_from_euler(0.0, 0.00, 0.05)
+            ),
+            angular_velocity_body_rad_s=(0.01, -0.01, 0.005),
+        )
+    )
+    reference_state: ReferenceState3D = field(
+        default_factory=lambda: ReferenceState3D(
+            position_world_m=(0.0, 0.0, 1.0)
+        )
+    )
+    initial_actuator_state: tuple[float, float, float, float, float] = (
+        9.81,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
+    sensor_config: SensorConfig3D = field(default_factory=SensorConfig3D)
+    actuator_parameters: ActuatorParameters3D = field(
+        default_factory=ActuatorParameters3D
+    )
+    profile_name: str = "ideal"
+
+    def __post_init__(self) -> None:
+        for name, value in (
+            ("duration_s", self.duration_s),
+            ("control_period_s", self.control_period_s),
+            ("integration_step_s", self.integration_step_s),
+            ("lqr_control_period_s", self.lqr_control_period_s),
+        ):
+            if not np.isfinite(value) or value <= 0.0:
+                raise ValueError(f"{name} must be finite and greater than zero.")
+        if not np.isfinite(self.gravity_m_s2) or self.gravity_m_s2 < 0.0:
+            raise ValueError("gravity_m_s2 must be finite and non-negative.")
+        if self.nmpc_horizon_steps < 2:
+            raise ValueError("nmpc_horizon_steps must be at least two.")
+        if self.nmpc_control_hold_steps < 1:
+            raise ValueError("nmpc_control_hold_steps must be positive.")
+        if self.nmpc_max_iterations < 1:
+            raise ValueError("nmpc_max_iterations must be positive.")
+        if not isinstance(self.initial_state, ReferenceState3D):
+            raise ValueError("initial_state must be a ReferenceState3D.")
+        if not isinstance(self.reference_state, ReferenceState3D):
+            raise ValueError("reference_state must be a ReferenceState3D.")
+        actuator_state = np.asarray(self.initial_actuator_state, dtype=float)
+        if actuator_state.shape not in ((3,), (5,)) or not np.all(
+            np.isfinite(actuator_state)
+        ):
+            raise ValueError(
+                "initial_actuator_state must contain finite thrust, two gimbal "
+                "angles, and optionally two gimbal rates."
+            )
+        if actuator_state.shape == (3,):
+            actuator_state = np.concatenate((actuator_state, np.zeros(2)))
+        object.__setattr__(
+            self,
+            "initial_actuator_state",
+            tuple(float(value) for value in actuator_state),
+        )
+        if not isinstance(self.sensor_config, SensorConfig3D):
+            raise ValueError("sensor_config must be a SensorConfig3D.")
+        if not isinstance(self.actuator_parameters, ActuatorParameters3D):
+            raise ValueError("actuator_parameters must be an ActuatorParameters3D.")
+        if not isinstance(self.profile_name, str) or not self.profile_name:
+            raise ValueError("profile_name must be a non-empty string.")
+
+
+def simulation_profile_3d(name: str, **overrides: object) -> SimulationConfig3D:
+    """Create ideal or mild 3D settings."""
+    if name == "ideal":
+        profile: dict[str, object] = {}
+    elif name == "mild":
+        profile = {
+            "sensor_config": SensorConfig3D(
+                position_noise_std_m=(0.01, 0.01, 0.01),
+                position_update_frequency_hz=25.0,
+                position_latency_s=0.025,
+                velocity_noise_std_m_s=(0.02, 0.02, 0.02),
+                velocity_update_frequency_hz=25.0,
+                velocity_latency_s=0.025,
+                attitude_noise_std_rad=(np.deg2rad(0.3),) * 3,
+                attitude_update_frequency_hz=50.0,
+                attitude_latency_s=0.01,
+                gyro_noise_std_rad_s=(0.01, 0.01, 0.01),
+                gyro_bias_rad_s=(0.005, 0.005, 0.005),
+                gyro_bias_drift_std_rad_s_sqrt_s=(0.0005, 0.0005, 0.0005),
+                gyro_update_frequency_hz=100.0,
+                gyro_latency_s=0.005,
+                thrust_encoder_noise_std_n=0.03,
+                gimbal_encoder_noise_std_rad=(np.deg2rad(0.08),) * 2,
+                gimbal_encoder_update_frequency_hz=100.0,
+                gimbal_encoder_latency_s=0.005,
+                gimbal_rate_encoder_noise_std_rad_s=(0.02, 0.02),
+                gimbal_rate_encoder_update_frequency_hz=100.0,
+                gimbal_rate_encoder_latency_s=0.005,
+                random_seed=81,
+            ),
+            "actuator_parameters": ActuatorParameters3D(
+                gimbal_deadband_rad=(np.deg2rad(0.05),) * 2,
+                gimbal_position_resolution_rad=(np.deg2rad(0.1),) * 2,
+            ),
+        }
+    else:
+        raise ValueError("3D profile must be either 'ideal' or 'mild'.")
+    profile["profile_name"] = name
+    return SimulationConfig3D(**(profile | overrides))
 
 
 @dataclass(frozen=True)

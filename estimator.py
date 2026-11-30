@@ -1,12 +1,53 @@
 """A small EKF for the nominal vehicle, actuator, and gyro-bias state."""
 
+from dataclasses import dataclass
+
 import numpy as np
 from numpy.typing import NDArray
 
 from actuators import evaluate_actuator_dynamics
-from parameters import EstimatorConfig, SimulationConfig, VehicleParameters
+from parameters import SimulationConfig, VehicleParameters
 from physics import evaluate_dynamics
 from sensors import SensorMeasurement
+
+
+@dataclass(frozen=True)
+class EstimatorConfig:
+    """Discrete EKF tuning for [vehicle, actuators, gyro bias] state."""
+
+    enabled: bool = False
+    process_noise_std: tuple[float, ...] = (
+        0.02,
+        0.02,
+        0.10,
+        0.10,
+        0.01,
+        0.05,
+        0.05,
+        0.01,
+        0.05,
+        0.002,
+    )
+    initial_state_std: tuple[float, ...] = (
+        0.5,
+        0.5,
+        0.5,
+        0.5,
+        0.2,
+        0.3,
+        1.0,
+        0.1,
+        0.3,
+        0.05,
+    )
+
+    def __post_init__(self) -> None:
+        process = np.asarray(self.process_noise_std, dtype=float)
+        initial = np.asarray(self.initial_state_std, dtype=float)
+        if process.shape != (10,) or not np.all(np.isfinite(process)) or np.any(process < 0.0):
+            raise ValueError("process_noise_std must contain ten finite non-negative values.")
+        if initial.shape != (10,) or not np.all(np.isfinite(initial)) or np.any(initial <= 0.0):
+            raise ValueError("initial_state_std must contain ten finite positive values.")
 
 
 class ExtendedKalmanFilter:

@@ -9,13 +9,13 @@ from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import minimize
 
 from actuators import (
+    ActuatorParameters3D,
     constrain_actuator_state_3d,
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
 from attitude import normalize_quaternion, quaternion_error_rotation_vector
-from parameters import ActuatorParameters3D, VehicleParameters3D
-from physics_3d import evaluate_dynamics_3d
+from physics_3d import VehicleParameters3D, evaluate_dynamics_3d
 from references_3d import ReferenceState3D
 
 _PHYSICAL_STATE_DIMENSION_3D = 13
@@ -76,6 +76,33 @@ class NMPCWeights3D:
         object.__setattr__(
             self, "terminal_multiplier", float(self.terminal_multiplier)
         )
+
+
+@dataclass(frozen=True)
+class NMPCConfig3D:
+    """Horizon, solver, and weight settings for 3D NMPC."""
+
+    control_period_s: float = 0.05
+    horizon_steps: int = 6
+    control_hold_steps: int = 2
+    max_iterations: int = 8
+    solver_ftol: float = 2e-3
+    solver_maxls: int = 8
+    weights: NMPCWeights3D = NMPCWeights3D()
+
+    def __post_init__(self) -> None:
+        if not np.isfinite(self.control_period_s) or self.control_period_s <= 0.0:
+            raise ValueError("control_period_s must be finite and positive.")
+        if self.horizon_steps < 2:
+            raise ValueError("horizon_steps must be at least two.")
+        if self.control_hold_steps < 1:
+            raise ValueError("control_hold_steps must be positive.")
+        if self.max_iterations < 1:
+            raise ValueError("max_iterations must be positive.")
+        if not np.isfinite(self.solver_ftol) or self.solver_ftol <= 0.0:
+            raise ValueError("solver_ftol must be finite and positive.")
+        if self.solver_maxls < 1:
+            raise ValueError("solver_maxls must be positive.")
 
 
 class NonlinearMPCController3D:

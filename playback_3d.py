@@ -1,5 +1,6 @@
 """Matplotlib 3D replay for the single-propeller thrust-vectoring vehicle."""
 
+from dataclasses import dataclass
 from typing import cast
 
 import numpy as np
@@ -10,16 +11,37 @@ from mpl_toolkits.mplot3d.art3d import Line3D, Poly3DCollection
 from numpy.typing import NDArray
 
 from attitude import (
+    interpolate_quaternion,
     normalize_quaternion,
     quaternion_to_euler,
     quaternion_to_rotation_matrix,
 )
-from parameters import VehicleParameters3D
-from physics_3d import gimbal_rotation_matrix, thrust_force_body_3d
+from physics_3d import (
+    VehicleParameters3D,
+    gimbal_rotation_matrix,
+    thrust_force_body_3d,
+)
 from simulation_3d import SimulationResult3D
 
 PLAYBACK_FPS = 30
 THRUST_ARROW_SCALE_M_PER_N_3D = 0.04
+
+
+@dataclass(frozen=True)
+class VisualizationConfig3D:
+    """Display and replay settings for 3D playback."""
+
+    playback_fps: int = PLAYBACK_FPS
+    thrust_arrow_scale_m_per_n: float = THRUST_ARROW_SCALE_M_PER_N_3D
+
+    def __post_init__(self) -> None:
+        if self.playback_fps <= 0:
+            raise ValueError("playback_fps must be greater than zero.")
+        if (
+            not np.isfinite(self.thrust_arrow_scale_m_per_n)
+            or self.thrust_arrow_scale_m_per_n <= 0.0
+        ):
+            raise ValueError("thrust_arrow_scale_m_per_n must be finite and positive.")
 
 
 def frame_times(time_end_s: float, fps: int = PLAYBACK_FPS) -> NDArray[np.float64]:
@@ -44,22 +66,7 @@ def _line3d(axis, *args, **kwargs) -> Line3D:
 def _interpolated_quaternion(
     result: SimulationResult3D, time_s: float
 ) -> NDArray[np.float64]:
-    upper = min(
-        int(np.searchsorted(result.time_s, time_s, side="right")),
-        result.time_s.size - 1,
-    )
-    lower = max(upper - 1, 0)
-    first = result.state[lower, 6:10]
-    second = result.state[upper, 6:10].copy()
-    if float(first @ second) < 0.0:
-        second = -second
-    interval = result.time_s[upper] - result.time_s[lower]
-    fraction = (
-        0.0
-        if interval <= 0.0
-        else (time_s - result.time_s[lower]) / interval
-    )
-    return normalize_quaternion((1.0 - fraction) * first + fraction * second)
+    return interpolate_quaternion(result.time_s, result.state[:, 6:10], time_s)
 
 
 def animate_simulation_3d(

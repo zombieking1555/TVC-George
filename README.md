@@ -1,20 +1,8 @@
-# Gimbaled Single-Propeller Drone: 2D Physics Model
+# Gimbaled Single-Propeller Drone: 3D Physics & Control Simulator
 
-The project retains its Version 0.1 planar rigid-body model and includes
-state-space analysis, actuator-aware LQR, and nonlinear model-predictive
-control (NMPC). Fixed-input simulation remains available. The example uses
-NMPC to command thrust magnitude and gimbal angle while predicting nonlinear
-vehicle and actuator dynamics. The simulated actuators retain thrust bounds,
-gimbal slew-rate and acceleration limits, and configurable response lags.
+This project models a single two-axis thrust-vectoring propeller drone in 6-DOF 3D space with actuator-aware nonlinear model-predictive control (NMPC), local 3D LQR hover stabilization, bumpless NMPC-to-LQR handoff, noisy/delayed sensor modeling, inelastic ground contact, 30 Hz CSV logging, and 3D Matplotlib plots/replay.
 
-The original planar API remains the default. Run `python main.py --3d` for the
-sampled 3D single-propeller simulation, using sensor measurements, NMPC-to-LQR
-handoff when the reference is a static upright hover, 3D evaluation, CSV
-logging, plots, replay, and hard ground contact. Edit `SIMULATION_3D_CONFIG`
-in `main.py` to set the 3D initial state, complete 13-component reference,
-initial thrust/gimbal angles, timing, gravity, sensor settings, and NMPC
-settings. Non-hover velocity or attitude references use the full-state NMPC
-controller without an LQR handoff.
+Run `python main.py` to execute the default `mild` 3D simulation, export a timestamped CSV to `simulation_data/`, print tracking and optimizer diagnostics, and open 3D plots and replay. Edit `SIMULATION_3D_CONFIG` in `main.py` (or `simulation_profile_3d` in `simulation_3d.py`) to configure initial states, 13-state references, timing, sensor settings, and NMPC settings. Non-hover velocity or attitude references use the full-state NMPC controller without an LQR handoff.
 
 ## Setup and run
 
@@ -27,15 +15,7 @@ python -m pip install -r requirements.txt
 python main.py
 ```
 
-The program runs an NMPC simulation, prints operating-point diagnostics, and
-opens state, trajectory, and control plots followed by the existing
-30-frame-per-second playback. Each run also writes a timestamped CSV to
-`simulation_data/`. Its
-commented header lists the desired-state, initial-state, actuator settings,
-and selected imperfection profile from `main.py`. Data is sampled at 30 Hz
-and includes ground truth, actual actuator outputs, controller commands,
-measurements, estimates, and disturbance loads when available. The control
-plot overlays commanded and actual gimbal angle. For tests:
+For tests:
 
 ```powershell
 python -m unittest discover -s tests -v

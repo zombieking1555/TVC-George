@@ -1,38 +1,54 @@
 """Export simulation state histories and run inputs as CSV."""
 
 import csv
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Mapping
 
 import numpy as np
 
-from attitude import normalize_quaternion, quaternion_to_euler
+from attitude import interpolate_quaternion_series, quaternion_to_euler
 from simulation_3d import SimulationResult3D
 
 SAMPLE_RATE_HZ = 30
+
+
+@dataclass(frozen=True)
+class LoggingConfig:
+    """Sampling and output settings for 3D CSV logging."""
+
+    sample_rate_hz: int = SAMPLE_RATE_HZ
+    output_directory: Path | None = None
+
+    def __post_init__(self) -> None:
+        if self.sample_rate_hz <= 0:
+            raise ValueError("sample_rate_hz must be greater than zero.")
 
 
 def save_simulation_3d_csv(
     result: SimulationResult3D,
     input_values: Mapping[str, object],
     output_directory: Path | None = None,
+    *,
+    config: LoggingConfig = LoggingConfig(),
 ) -> Path:
     """Write 3D truth, references, measurements, actuators, and commands at 30 Hz."""
     sample_count = _validate_3d_result(result)
+    sample_rate_hz = config.sample_rate_hz
     sample_times = (
-        np.arange(int(np.floor(result.time_s[-1] * SAMPLE_RATE_HZ + 1e-12)) + 1)
-        / SAMPLE_RATE_HZ
+        np.arange(int(np.floor(result.time_s[-1] * sample_rate_hz + 1e-12)) + 1)
+        / sample_rate_hz
     )
     sample_times = sample_times[sample_times <= result.time_s[-1] + 1e-12]
     sampled_state = _interpolate_rows(result.time_s, result.state, sample_times)
-    sampled_state[:, 6:10] = _interpolate_quaternions(
+    sampled_state[:, 6:10] = interpolate_quaternion_series(
         result.time_s, result.state[:, 6:10], sample_times
     )
     sampled_reference = _interpolate_rows(
         result.time_s, result.reference_state, sample_times
     )
-    sampled_reference[:, 6:10] = _interpolate_quaternions(
+    sampled_reference[:, 6:10] = interpolate_quaternion_series(
         result.time_s, result.reference_state[:, 6:10], sample_times
     )
     sampled_actuator = _interpolate_rows(
@@ -58,7 +74,7 @@ def save_simulation_3d_csv(
     sampled_measurements = _interpolate_rows(
         result.time_s, result.measured_state, sample_times
     )
-    sampled_measurements[:, 6:10] = _interpolate_quaternions(
+    sampled_measurements[:, 6:10] = interpolate_quaternion_series(
         result.time_s, result.measured_state[:, 6:10], sample_times
     )
     sampled_measured_actuators = _interpolate_rows(
@@ -90,6 +106,8 @@ def save_simulation_3d_csv(
         "controller_mode",
     )
 
+    if output_directory is None:
+        output_directory = config.output_directory
     if output_directory is None:
         output_directory = Path(__file__).resolve().parent / "simulation_data"
     output_directory.mkdir(parents=True, exist_ok=True)
@@ -201,25 +219,3 @@ def _interpolate_rows(
             for column in range(history.shape[1])
         ]
     )
-
-
-def _interpolate_quaternions(
-    time_s: np.ndarray, quaternions: np.ndarray, sample_times: np.ndarray
-) -> np.ndarray:
-    sampled = np.empty((sample_times.size, 4), dtype=float)
-    for index, sample_time in enumerate(sample_times):
-        upper = min(
-            int(np.searchsorted(time_s, sample_time, side="right")),
-            time_s.size - 1,
-        )
-        lower = max(upper - 1, 0)
-        first = quaternions[lower]
-        second = quaternions[upper].copy()
-        if float(first @ second) < 0.0:
-            second = -second
-        interval = time_s[upper] - time_s[lower]
-        fraction = 0.0 if interval <= 0.0 else (sample_time - time_s[lower]) / interval
-        sampled[index] = normalize_quaternion(
-            (1.0 - fraction) * first + fraction * second
-        )
-    return sampled
