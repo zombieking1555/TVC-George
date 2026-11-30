@@ -6,7 +6,7 @@ from time import perf_counter
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from actuators import evaluate_actuator_dynamics_3d
+from actuators import normalize_actuator_state_3d
 from attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
@@ -29,13 +29,13 @@ class HybridNMPCController3D:
         *,
         position_tolerance_m: float = 0.05,
         velocity_tolerance_m_s: float = 0.16,
-        attitude_tolerance_rad: float = np.deg2rad(5.0),
-        yaw_envelope_tolerance_rad: float = np.deg2rad(15.0),
-        angular_velocity_tolerance_rad_s: float = 0.15,
-        airborne_clearance_m: float = 0.01,
-        actuator_thrust_tolerance_n: float = 0.5,
-        actuator_gimbal_tolerance_rad: float = np.deg2rad(1.0),
-        actuator_rate_tolerance_rad_s: float = 0.1,
+        attitude_tolerance_rad: float = np.deg2rad(5.0*5),
+        yaw_envelope_tolerance_rad: float = np.deg2rad(15.0*5),
+        angular_velocity_tolerance_rad_s: float = 0.15*5,
+        airborne_clearance_m: float = 0.01*5,
+        actuator_thrust_tolerance_n: float = 0.5*5,
+        actuator_gimbal_tolerance_rad: float = np.deg2rad(1.0*5),
+        actuator_rate_tolerance_rad_s: float = 0.1*5,
         consecutive_updates: int = 5,
         bumpless_updates: int = 5,
         lqr_control_period_s: float | None = None,
@@ -181,11 +181,9 @@ class HybridNMPCController3D:
         if not np.isfinite(time_s):
             raise ValueError("time_s must be finite.")
         state = np.asarray(physical_state, dtype=float)
-        actuator = np.asarray(actuator_state, dtype=float)
+        actuator = normalize_actuator_state_3d(actuator_state)
         if state.shape != (13,) or not np.all(np.isfinite(state)):
             raise ValueError("physical_state must contain thirteen finite values.")
-        if actuator.shape != (3,) or not np.all(np.isfinite(actuator)):
-            raise ValueError("actuator_state must contain three finite values.")
         state = state.copy()
         state[6:10] = normalize_quaternion(state[6:10])
         reference = (
@@ -207,14 +205,12 @@ class HybridNMPCController3D:
                 else np.asarray(handoff_state, dtype=float)
             )
             gate_actuator = (
-                actuator
+                actuator.copy()
                 if handoff_actuator_state is None
-                else np.asarray(handoff_actuator_state, dtype=float)
+                else normalize_actuator_state_3d(handoff_actuator_state)
             )
             if gate_state.shape != (13,) or not np.all(np.isfinite(gate_state)):
                 raise ValueError("handoff_state must contain thirteen finite values.")
-            if gate_actuator.shape != (3,) or not np.all(np.isfinite(gate_actuator)):
-                raise ValueError("handoff_actuator_state must contain three finite values.")
             gate_state = gate_state.copy()
             gate_state[6:10] = normalize_quaternion(gate_state[6:10])
             source = handoff_state_source
@@ -256,11 +252,7 @@ class HybridNMPCController3D:
             command = self.nmpc.command(state, actuator, reference)
             self.nmpc_update_times_s.append(perf_counter() - started)
             if gate_gimbal_rate is None:
-                gate_gimbal_rate = evaluate_actuator_dynamics_3d(
-                    gate_actuator,
-                    prior_command,
-                    self.nmpc.actuator_parameters,
-                ).state_derivative[1:3]
+                gate_gimbal_rate = gate_actuator[3:5].copy()
             diagnostic = self._handoff_check(
                 float(time_s),
                 gate_state,

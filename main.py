@@ -33,6 +33,7 @@ from parameters import (
     VehicleParameters,
     VehicleParameters3D,
     simulation_profile,
+    simulation_profile_3d,
 )
 from playback import animate_simulation
 from references import ReferenceState, constant_reference
@@ -62,7 +63,7 @@ INITIAL_VZ_M_S = 0.0
 INITIAL_BODY_ANGLE_DEG = 0.0
 INITIAL_ANGULAR_VELOCITY_DEG_S = 0.0
 
-SIMULATION_3D_CONFIG = SimulationConfig3D()
+SIMULATION_3D_CONFIG = simulation_profile_3d("mild")
 
 
 def _handoff_succeeded(controller: HybridNMPCController) -> bool:
@@ -116,8 +117,9 @@ def _create_graphs(
 
 def _run_3d_demo() -> None:
     vehicle = VehicleParameters3D()
-    actuators = ActuatorParameters3D()
     simulation_config = SIMULATION_3D_CONFIG
+    actuators = simulation_config.actuator_parameters
+    print(f"3D simulation profile: {simulation_config.profile_name}")
     gravity_m_s2 = simulation_config.gravity_m_s2
     control_period_s = simulation_config.control_period_s
     duration_s = simulation_config.duration_s
@@ -215,6 +217,8 @@ def _run_3d_demo() -> None:
             "INITIAL_ACTUATOR_STATE": tuple(initial_actuator_state),
             "REFERENCE_STATE_13": tuple(reference.as_array()),
             "SIMULATION_3D_CONFIG": simulation_config,
+            "SIMULATION_PROFILE": simulation_config.profile_name,
+            "SENSOR_CONFIG_3D": simulation_config.sensor_config,
             "INTEGRATION_STEP_S": integration_step_s,
             "VEHICLE_PARAMETERS": vehicle,
             "ACTUATOR_PARAMETERS": actuators,

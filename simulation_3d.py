@@ -5,7 +5,11 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from actuators import evaluate_actuator_dynamics_3d
+from actuators import (
+    constrain_actuator_state_3d,
+    evaluate_actuator_dynamics_3d,
+    normalize_actuator_state_3d,
+)
 from attitude import normalize_quaternion, quaternion_to_euler
 from hybrid_controller_3d import HybridNMPCController3D
 from lqr_3d import LQRController3D
@@ -56,6 +60,8 @@ class SimulationResult3D:
     net_force_world_n: NDArray[np.float64]
     net_torque_body_nm: NDArray[np.float64]
     controller_updated: NDArray[np.bool_] | None = None
+    delivered_command: NDArray[np.float64] | None = None
+    actual_gimbal_rate_rad_s: NDArray[np.float64] | None = None
 
     @property
     def position_world_m(self) -> NDArray[np.float64]:
@@ -213,9 +219,9 @@ def run_simulation_3d(
 ) -> SimulationResult3D:
     """Run sampled 3D feedback using sensor measurements and held commands.
 
-    The plant and first-order actuator states are advanced together with RK4.
+    The plant and actuator positions/rates are advanced together with RK4.
     Commands are held between controller updates and integrated using smaller
-    internal steps to resolve the fast gimbal/thrust actuator response.
+    internal steps to resolve actuator response and rate constraints.
     Contact is resolved inelastically against the horizontal world z=0 plane.
     """
     state = np.asarray(initial_state, dtype=float).copy()
@@ -280,21 +286,10 @@ def run_simulation_3d(
             if isinstance(controller, HybridNMPCController3D)
             else controller.equilibrium_command
         )
-        actuator = equilibrium_command.copy()
+        actuator = normalize_actuator_state_3d(equilibrium_command)
     else:
-        actuator = np.asarray(initial_actuator_state, dtype=float).copy()
-    if actuator.shape != (3,) or not np.all(np.isfinite(actuator)):
-        raise ValueError("initial_actuator_state must contain three finite values.")
-    actuator[0] = np.clip(
-        actuator[0],
-        actuator_parameters.minimum_thrust_n,
-        actuator_parameters.maximum_thrust_n,
-    )
-    actuator[1:3] = np.clip(
-        actuator[1:3],
-        actuator_parameters.minimum_gimbal_angle_rad,
-        actuator_parameters.maximum_gimbal_angle_rad,
-    )
+        actuator = normalize_actuator_state_3d(initial_actuator_state)
+    actuator = constrain_actuator_state_3d(actuator, actuator_parameters)
     state = resolve_ground_contact_3d(state, vehicle, actuator[1:3])
 
     sample_count = int(np.floor(duration_s / simulation_period_s))
@@ -308,6 +303,8 @@ def run_simulation_3d(
     actuator_history = np.empty((count, 3), dtype=float)
     actual_controls = np.empty((count, 3), dtype=float)
     commands = np.empty((count, 3), dtype=float)
+    delivered_commands = np.empty((count, 3), dtype=float)
+    actual_gimbal_rates = np.empty((count, 2), dtype=float)
     modes = np.empty(count, dtype="U4")
     measured_states = np.empty((count, STATE_DIMENSION_3D), dtype=float)
     measured_actuators = np.empty((count, 5), dtype=float)
@@ -315,8 +312,8 @@ def run_simulation_3d(
     net_torques = np.empty((count, 3), dtype=float)
     references = np.broadcast_to(reference, (count, reference.size)).copy()
     sensor_suite = SensorSuite3D(sensor_config)
-    applied_command = actuator.copy()
-    command = applied_command.copy()
+    applied_command = actuator[:3].copy()
+    command = applied_command[:3].copy()
     mode = (
         controller.active_controller
         if isinstance(controller, HybridNMPCController3D)
@@ -358,7 +355,7 @@ def run_simulation_3d(
             gravity_m_s2,
         )
         sensor_actuator_state = np.concatenate(
-            (actuator_eval.actual_control, actuator_eval.state_derivative[1:3])
+            (actuator_eval.actual_control, current_actuator[3:5])
         )
         measurement = sensor_suite.measure(
             float(time_s),
@@ -381,20 +378,20 @@ def run_simulation_3d(
                 command, mode = controller.update(
                     float(time_s),
                     measured_state,
-                    measured_actuator[:3],
+                    measured_actuator,
                     reference,
                     handoff_gimbal_rate_rad_s=measured_actuator[3:5],
                     handoff_state_source="sensor_measurement",
                 )
             elif isinstance(controller, NonlinearMPCController3D):
                 command = controller.command(
-                    measured_state, measured_actuator[:3], reference
+                    measured_state, measured_actuator, reference
                 )
                 mode = "NMPC"
             else:
                 command = controller.command(
                     measured_state,
-                    measured_actuator[:3],
+                    measured_actuator,
                     reference_state=reference,
                 )
                 mode = "LQR"
@@ -410,6 +407,8 @@ def run_simulation_3d(
         actuator_history[index] = actuator_eval.actual_control
         actual_controls[index] = actuator_eval.actual_control
         commands[index] = command
+        delivered_commands[index] = actuator_eval.delivered_command
+        actual_gimbal_rates[index] = current_actuator[3:5]
         modes[index] = mode
         measured_states[index] = measured_state
         measured_actuators[index] = measured_actuator
@@ -427,27 +426,32 @@ def run_simulation_3d(
                 min(integration_step_s, interval_s - elapsed_s),
             )
             k1 = derivative(augmented, command)
-            k2 = derivative(augmented + 0.5 * step_s * k1, command)
-            k3 = derivative(augmented + 0.5 * step_s * k2, command)
-            k4 = derivative(augmented + step_s * k3, command)
+            stage = augmented + 0.5 * step_s * k1
+            stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
+                stage[STATE_DIMENSION_3D:], actuator_parameters
+            )
+            k2 = derivative(stage, command)
+            stage = augmented + 0.5 * step_s * k2
+            stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
+                stage[STATE_DIMENSION_3D:], actuator_parameters
+            )
+            k3 = derivative(stage, command)
+            stage = augmented + step_s * k3
+            stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
+                stage[STATE_DIMENSION_3D:], actuator_parameters
+            )
+            k4 = derivative(stage, command)
             augmented = augmented + (step_s / 6.0) * (
                 k1 + 2.0 * k2 + 2.0 * k3 + k4
             )
             augmented[6:10] = normalize_quaternion(augmented[6:10])
+            augmented[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
+                augmented[STATE_DIMENSION_3D:], actuator_parameters
+            )
             augmented[:STATE_DIMENSION_3D] = resolve_ground_contact_3d(
                 augmented[:STATE_DIMENSION_3D],
                 vehicle,
                 augmented[STATE_DIMENSION_3D + 1 : STATE_DIMENSION_3D + 3],
-            )
-            augmented[STATE_DIMENSION_3D] = np.clip(
-                augmented[STATE_DIMENSION_3D],
-                actuator_parameters.minimum_thrust_n,
-                actuator_parameters.maximum_thrust_n,
-            )
-            augmented[STATE_DIMENSION_3D + 1 : STATE_DIMENSION_3D + 3] = np.clip(
-                augmented[STATE_DIMENSION_3D + 1 : STATE_DIMENSION_3D + 3],
-                actuator_parameters.minimum_gimbal_angle_rad,
-                actuator_parameters.maximum_gimbal_angle_rad,
             )
             elapsed_s += step_s
         applied_command = command.copy()
@@ -465,4 +469,6 @@ def run_simulation_3d(
         net_force_world_n=net_forces,
         net_torque_body_nm=net_torques,
         controller_updated=controller_updated,
+        delivered_command=delivered_commands,
+        actual_gimbal_rate_rad_s=actual_gimbal_rates,
     )

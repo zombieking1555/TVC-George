@@ -181,6 +181,20 @@ def save_simulation_3d_csv(
     sampled_commands = _interpolate_rows(
         result.time_s, result.control_command, sample_times
     )
+    delivered_commands = _interpolate_rows(
+        result.time_s,
+        result.delivered_command
+        if result.delivered_command is not None
+        else result.control_command,
+        sample_times,
+    )
+    actual_gimbal_rates = _interpolate_rows(
+        result.time_s,
+        result.actual_gimbal_rate_rad_s
+        if result.actual_gimbal_rate_rad_s is not None
+        else result.measured_actuator_state[:, 3:5],
+        sample_times,
+    )
     sampled_measurements = _interpolate_rows(
         result.time_s, result.measured_state, sample_times
     )
@@ -233,6 +247,11 @@ def save_simulation_3d_csv(
         "commanded_thrust_n",
         "commanded_gimbal_1_rad",
         "commanded_gimbal_2_rad",
+        "delivered_thrust_n",
+        "delivered_gimbal_1_rad",
+        "delivered_gimbal_2_rad",
+        "actual_gimbal_rate_1_rad_s",
+        "actual_gimbal_rate_2_rad_s",
         *optional_columns,
     )
     with output_path.open("x", newline="", encoding="utf-8") as csv_file:
@@ -248,6 +267,8 @@ def save_simulation_3d_csv(
                 *euler_angles[index],
                 *sampled_actuator[index],
                 *sampled_commands[index],
+                *delivered_commands[index],
+                *actual_gimbal_rates[index],
                 *sampled_reference[index],
                 *sampled_measurements[index],
                 *sampled_measured_actuators[index],

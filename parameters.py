@@ -138,21 +138,30 @@ class VehicleParameters3D:
 
 @dataclass(frozen=True)
 class ActuatorParameters3D:
-    """Limits and first-order response times for one thrust and two gimbals."""
+    """Limits, command conditioning, and response times for thrust and two gimbals."""
 
     minimum_thrust_n: float = 0.0
     maximum_thrust_n: float = 20.0
     thrust_response_lag_s: float = 0.10
     minimum_gimbal_angle_rad: tuple[float, float] = (
-        -0.2617993877991494,
-        -0.2617993877991494,
+        -np.deg2rad(15.0),
+        -np.deg2rad(15.0),
     )
     maximum_gimbal_angle_rad: tuple[float, float] = (
-        0.2617993877991494,
-        0.2617993877991494,
+        np.deg2rad(15.0),
+        np.deg2rad(15.0),
     )
     gimbal_response_lag_s: tuple[float, float] = (0.05, 0.05)
-    maximum_gimbal_angular_velocity_rad_s: tuple[float, float] = (2.6, 2.6)
+    maximum_gimbal_angular_velocity_rad_s: tuple[float, float] = (
+        np.deg2rad(270.0),
+        np.deg2rad(270.0),
+    )
+    maximum_gimbal_angular_acceleration_rad_s2: tuple[float, float] = (
+        np.deg2rad(720.0),
+        np.deg2rad(720.0),
+    )
+    gimbal_deadband_rad: tuple[float, float] = (0.0, 0.0)
+    gimbal_position_resolution_rad: tuple[float, float] = (0.0, 0.0)
 
     def __post_init__(self) -> None:
         if (
@@ -177,13 +186,25 @@ class ActuatorParameters3D:
                 "maximum_gimbal_angular_velocity_rad_s",
                 self.maximum_gimbal_angular_velocity_rad_s,
             ),
+            (
+                "maximum_gimbal_angular_acceleration_rad_s2",
+                self.maximum_gimbal_angular_acceleration_rad_s2,
+            ),
+            ("gimbal_deadband_rad", self.gimbal_deadband_rad),
+            ("gimbal_position_resolution_rad", self.gimbal_position_resolution_rad),
         ):
             vector = _vector2(value, name)
             if name in (
                 "gimbal_response_lag_s",
                 "maximum_gimbal_angular_velocity_rad_s",
+                "maximum_gimbal_angular_acceleration_rad_s2",
             ) and np.any(vector <= 0.0):
                 raise ValueError(f"{name} values must be finite and positive.")
+            if name in (
+                "gimbal_deadband_rad",
+                "gimbal_position_resolution_rad",
+            ) and np.any(vector < 0.0):
+                raise ValueError(f"{name} values must be non-negative.")
         if np.any(
             np.asarray(self.minimum_gimbal_angle_rad, dtype=float)
             >= np.asarray(self.maximum_gimbal_angle_rad, dtype=float)
@@ -793,8 +814,18 @@ class SimulationConfig3D:
             position_world_m=(0.0, 0.0, 1.0)
         )
     )
-    initial_actuator_state: tuple[float, float, float] = (9.81, 0.0, 0.0)
+    initial_actuator_state: tuple[float, float, float, float, float] = (
+        9.81,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    )
     sensor_config: SensorConfig3D = field(default_factory=SensorConfig3D)
+    actuator_parameters: ActuatorParameters3D = field(
+        default_factory=ActuatorParameters3D
+    )
+    profile_name: str = "ideal"
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -818,10 +849,15 @@ class SimulationConfig3D:
         if not isinstance(self.reference_state, ReferenceState3D):
             raise ValueError("reference_state must be a ReferenceState3D.")
         actuator_state = np.asarray(self.initial_actuator_state, dtype=float)
-        if actuator_state.shape != (3,) or not np.all(np.isfinite(actuator_state)):
+        if actuator_state.shape not in ((3,), (5,)) or not np.all(
+            np.isfinite(actuator_state)
+        ):
             raise ValueError(
-                "initial_actuator_state must contain finite thrust and two gimbal angles."
+                "initial_actuator_state must contain finite thrust, two gimbal "
+                "angles, and optionally two gimbal rates."
             )
+        if actuator_state.shape == (3,):
+            actuator_state = np.concatenate((actuator_state, np.zeros(2)))
         object.__setattr__(
             self,
             "initial_actuator_state",
@@ -829,6 +865,51 @@ class SimulationConfig3D:
         )
         if not isinstance(self.sensor_config, SensorConfig3D):
             raise ValueError("sensor_config must be a SensorConfig3D.")
+        if not isinstance(self.actuator_parameters, ActuatorParameters3D):
+            raise ValueError("actuator_parameters must be an ActuatorParameters3D.")
+        if not isinstance(self.profile_name, str) or not self.profile_name:
+            raise ValueError("profile_name must be a non-empty string.")
+
+
+def simulation_profile_3d(name: str, **overrides: object) -> SimulationConfig3D:
+    """Create ideal or mild 3D settings using the planar mild sensor behavior."""
+    if name == "ideal":
+        profile: dict[str, object] = {}
+    elif name == "mild":
+        profile = {
+            "sensor_config": SensorConfig3D(
+                position_noise_std_m=(0.01, 0.01, 0.01),
+                position_update_frequency_hz=25.0,
+                position_latency_s=0.025,
+                velocity_noise_std_m_s=(0.02, 0.02, 0.02),
+                velocity_update_frequency_hz=25.0,
+                velocity_latency_s=0.025,
+                attitude_noise_std_rad=(np.deg2rad(0.3),) * 3,
+                attitude_update_frequency_hz=50.0,
+                attitude_latency_s=0.01,
+                gyro_noise_std_rad_s=(0.01, 0.01, 0.01),
+                gyro_bias_rad_s=(0.005, 0.005, 0.005),
+                gyro_bias_drift_std_rad_s_sqrt_s=(0.0005, 0.0005, 0.0005),
+                gyro_update_frequency_hz=100.0,
+                gyro_latency_s=0.005,
+                thrust_encoder_noise_std_n=0.03,
+                gimbal_encoder_noise_std_rad=(np.deg2rad(0.08),) * 2,
+                gimbal_encoder_update_frequency_hz=100.0,
+                gimbal_encoder_latency_s=0.005,
+                gimbal_rate_encoder_noise_std_rad_s=(0.02, 0.02),
+                gimbal_rate_encoder_update_frequency_hz=100.0,
+                gimbal_rate_encoder_latency_s=0.005,
+                random_seed=81,
+            ),
+            "actuator_parameters": ActuatorParameters3D(
+                gimbal_deadband_rad=(np.deg2rad(0.05),) * 2,
+                gimbal_position_resolution_rad=(np.deg2rad(0.1),) * 2,
+            ),
+        }
+    else:
+        raise ValueError("3D profile must be either 'ideal' or 'mild'.")
+    profile["profile_name"] = name
+    return SimulationConfig3D(**(profile | overrides))
 
 
 def simulation_profile(name: str, **overrides: object) -> SimulationConfig:

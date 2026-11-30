@@ -107,7 +107,10 @@ class ControlledSimulation3DTests(unittest.TestCase):
             result.reference_state, np.tile(reference.as_array(), (2, 1))
         )
         np.testing.assert_allclose(
-            result.actuator_state[0], config.initial_actuator_state
+            result.actuator_state[0], config.initial_actuator_state[:3]
+        )
+        np.testing.assert_allclose(
+            result.actual_gimbal_rate_rad_s[0], config.initial_actuator_state[3:]
         )
         np.testing.assert_allclose(result.euler_angles_rad[0], [0.3, -0.2, 0.7])
 

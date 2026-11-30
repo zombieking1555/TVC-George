@@ -202,16 +202,20 @@ sampling, 0.005 s maximum integration substeps, and 9.81 m/s² gravity. Its
 initial physical state is position `(0.04,-0.03,0.98) m`, velocity
 `(0.03,-0.02,0.04) m/s`, Euler attitude `(0.015,-0.025,0.05) rad`, and body
 rate `(0.01,-0.01,0.005) rad/s`. The default reference is a stationary identity
-attitude at `(0,0,1) m`; initial actuator values are `(9.81 N, 0, 0)`.
+attitude at `(0,0,1) m`; initial actuator values are
+`(9.81 N, 0, 0, 0, 0)` for thrust, gimbal angles, and gimbal rates.
 The default 3D vehicle is 1 kg with body dimensions `(0.11,0.11,0.30) m` and
 propeller radius `0.11 m`; the two gimbal limits are ±15 degrees, each with a
-0.05 s response lag and a 2.6 rad/s rate limit. Controller prediction defaults
+0.05 s response lag, 270 deg/s velocity limit, and 720 deg/s² acceleration
+limit. Controller prediction defaults
 are a six-step horizon, two-step control hold, and eight optimizer iterations.
 
-The 3D actuator model's integrated states are thrust and the two gimbal
-angles. Gimbal angular rates are derived from the first-order/rate-limited
-actuator dynamics and recorded by the sensor/result workflow; they are not
-independently initialized actuator states.
+The 3D actuator model integrates thrust, both gimbal angles, and both gimbal
+angular rates. Its default per-axis limits are 270 deg/s velocity and
+720 deg/s² acceleration, with ±15 deg travel, 0.05 s gimbal response lag,
+0.10 s thrust lag, and 20 N maximum thrust. The initial actuator state includes
+the two gimbal rates. Requested controller commands, conditioned delivered
+commands, actual actuator positions, and actual rates are recorded separately.
 
 ## Stage 2 3D sensors
 
@@ -242,11 +246,13 @@ measurements to its controllers. There is no 3D state estimator in this stage.
 ## Stage 3 3D LQR
 
 `ActuatorParameters3D` and `evaluate_actuator_dynamics_3d` define one bounded
-thrust channel and two bounded gimbal channels. The local model includes
-first-order thrust and gimbal response, thrust limits, gimbal hard stops, and
-per-axis gimbal slew-rate limits. Default response lags are 0.10 s for thrust
-and 0.05 s for each gimbal; default gimbal travel is ±15 degrees with a
-2.6 rad/s slew-rate limit.
+thrust channel and two bounded gimbal channels. Both gimbal axes have separate
+travel, response lag, velocity, acceleration, deadband, and command-resolution
+settings. The default acceleration and velocity limits are 720 deg/s² and
+270 deg/s. Deadband and position resolution default to zero. A command inside
+the deadband is delivered as neutral; other gimbal commands are rounded to
+the configured position increment and clipped to the physical stops. The
+actuator state then follows acceleration and velocity limits continuously.
 
 `design_lqr_3d` linearizes in the 15-state coordinate order
 `[position_world(3), velocity_world(3), right attitude-error rotation_vector(3),
@@ -367,14 +373,19 @@ angular rates, thrust, gimbal angles, and controller phases.
 `animate_simulation_3d` replays the cuboid body, gimbal/propeller ring, thrust
 direction arrow opposite the applied thrust, center-of-mass marker,
 ground plane, actual/reference trajectories, controller mode, and live state
-values.
+values. The default 3D demo selects the named `mild` profile; its sensor and
+actuator settings are recorded in the CSV metadata. Select or customize
+`simulation_profile_3d("ideal"|"mild", **overrides)` in `parameters.py`.
 The 3D CSV export preserves quaternion attitude and includes derived Euler
 angles, references, measurements, actuators, commands, forces, torques, and
 controller mode sampled at 30 Hz.
 
 The controlled 3D runner does not include a 3D EKF or a live LQR continuation
 after the recorded run. Sensor noise can be configured through
-`SensorConfig3D`; the default demo uses ideal measurements. The original 2D
+`SensorConfig3D`; the default demo uses the 3D mild translation of the planar
+mild profile (10 mm position noise, 20 mm/s velocity noise, 0.3 deg attitude
+noise, 10 mrad/s gyro noise with 5 mrad/s bias, plus the matching planar
+sample rates and delays). The original 2D
 simulation, CSV schema, graphing, and playback remain available without the
 `--3d` option.
 

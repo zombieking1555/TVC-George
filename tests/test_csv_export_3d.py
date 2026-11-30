@@ -60,6 +60,8 @@ class CsvExport3DTests(unittest.TestCase):
         self.assertIn("roll_rad", reader.fieldnames)
         self.assertIn("actual_gimbal_2_rad", reader.fieldnames)
         self.assertIn("measured_gimbal_rate_2_rad_s", reader.fieldnames)
+        self.assertIn("delivered_gimbal_1_rad", reader.fieldnames)
+        self.assertIn("actual_gimbal_rate_1_rad_s", reader.fieldnames)
         self.assertIn("reference_z_m", reader.fieldnames)
         self.assertEqual(rows[-1]["controller_mode"], "LQR")
         for row in rows:

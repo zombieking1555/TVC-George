@@ -230,7 +230,11 @@ def animate_simulation_3d(
                 np.interp(
                     time_s,
                     result.time_s,
-                    result.measured_actuator_state[:, column],
+                    (
+                        result.actual_gimbal_rate_rad_s[:, column - 3]
+                        if result.actual_gimbal_rate_rad_s is not None
+                        else result.measured_actuator_state[:, column]
+                    ),
                 )
                 for column in range(3, 5)
             ],

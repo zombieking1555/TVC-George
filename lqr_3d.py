@@ -7,7 +7,7 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.linalg import solve_continuous_are
 
-from actuators import evaluate_actuator_dynamics_3d
+from actuators import evaluate_actuator_dynamics_3d, normalize_actuator_state_3d
 from attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
@@ -23,7 +23,7 @@ from parameters import ActuatorParameters3D, VehicleParameters3D
 from physics_3d import evaluate_dynamics_3d
 from references_3d import ReferenceState3D
 
-LOCAL_STATE_DIMENSION_3D = 15
+LOCAL_STATE_DIMENSION_3D = 17
 LOCAL_STATE_NAMES_3D = (
     "x",
     "y",
@@ -40,10 +40,12 @@ LOCAL_STATE_NAMES_3D = (
     "thrust",
     "gimbal_1",
     "gimbal_2",
+    "gimbal_rate_1",
+    "gimbal_rate_2",
 )
 
 _STATE_SCALE_3D = np.array(
-    [1.0] * 6 + [0.1] * 3 + [1.0] * 4 + [0.1] * 2, dtype=float
+    [1.0] * 6 + [0.1] * 3 + [1.0] * 4 + [0.1] * 4, dtype=float
 )
 _INPUT_SCALE_3D = np.array([1.0, 0.1, 0.1], dtype=float)
 
@@ -106,7 +108,10 @@ def _local_dynamics_3d(
     physical_state[10:13] = local_state[9:12]
 
     actuator = evaluate_actuator_dynamics_3d(
-        local_state[12:15], command, actuator_parameters
+        local_state[12:17],
+        command,
+        actuator_parameters,
+        apply_command_imperfections=False,
     )
     physical = evaluate_dynamics_3d(
         physical_state, actuator.actual_control, vehicle, gravity_m_s2
@@ -164,8 +169,7 @@ class LQRController3D:
         actuator = np.asarray(actuator_state, dtype=float)
         if state.shape != (13,) or not np.all(np.isfinite(state)):
             raise ValueError("physical_state must contain thirteen finite values.")
-        if actuator.shape != (3,) or not np.all(np.isfinite(actuator)):
-            raise ValueError("actuator_state must contain three finite values.")
+        actuator = normalize_actuator_state_3d(actuator_state)
         if reference_position_world_m is not None and reference_state is not None:
             raise ValueError(
                 "Specify reference_position_world_m or reference_state, not both."
@@ -238,19 +242,17 @@ def design_lqr_3d(
     """Design LQR at a checked equilibrium, handling uncontrollable modes.
 
     The linearized coordinates are [position, velocity, right attitude-error
-    rotation vector, body angular velocity, actual thrust, actual gimbal angles].
+    rotation vector, body angular velocity, thrust, gimbal angles, gimbal rates].
     The default vertical-mount model has uncontrollable yaw angle and yaw rate;
     those neutral modes are excluded from the Riccati design and remain reported.
     """
     state_eq = np.asarray(equilibrium_state, dtype=float)
-    actuator_eq = np.asarray(actuator_equilibrium_state, dtype=float)
+    actuator_eq = normalize_actuator_state_3d(actuator_equilibrium_state)
     command_eq = np.asarray(equilibrium_command, dtype=float)
     q_cost = np.asarray(Q, dtype=float)
     r_cost = np.asarray(R, dtype=float)
     if state_eq.shape != (13,) or not np.all(np.isfinite(state_eq)):
         raise ValueError("equilibrium_state must contain thirteen finite values.")
-    if actuator_eq.shape != (3,) or not np.all(np.isfinite(actuator_eq)):
-        raise ValueError("actuator_equilibrium_state must contain three finite values.")
     if command_eq.shape != (3,) or not np.all(np.isfinite(command_eq)):
         raise ValueError("equilibrium_command must contain three finite values.")
     if not np.isfinite(gravity_m_s2) or gravity_m_s2 < 0.0:
@@ -260,8 +262,16 @@ def design_lqr_3d(
         or equilibrium_tolerance <= 0.0
     ):
         raise ValueError("equilibrium_tolerance must be finite and positive.")
-    if q_cost.shape != (15, 15) or r_cost.shape != (3, 3):
-        raise ValueError("Q must be 15x15 and R must be 3x3.")
+    if q_cost.shape == (15, 15):
+        expanded_q = np.zeros((LOCAL_STATE_DIMENSION_3D, LOCAL_STATE_DIMENSION_3D))
+        expanded_q[:15, :15] = q_cost
+        # Preserve legacy 15-state weight callers while damping the newly
+        # represented actuator rates in the 3D plant model.
+        expanded_q[15, 15] = 1.0
+        expanded_q[16, 16] = 1.0
+        q_cost = expanded_q
+    if q_cost.shape != (LOCAL_STATE_DIMENSION_3D, LOCAL_STATE_DIMENSION_3D) or r_cost.shape != (3, 3):
+        raise ValueError("Q must be 15x15 or 17x17 and R must be 3x3.")
     if (
         not np.all(np.isfinite(q_cost))
         or not np.all(np.isfinite(r_cost))
@@ -273,7 +283,9 @@ def design_lqr_3d(
         raise ValueError("Q must be positive-semidefinite.")
     if np.min(np.linalg.eigvalsh(r_cost)) <= 0.0:
         raise ValueError("R must be positive-definite.")
-    if not np.allclose(actuator_eq, command_eq, atol=equilibrium_tolerance):
+    if not np.allclose(
+        actuator_eq[:3], command_eq, atol=equilibrium_tolerance
+    ) or not np.allclose(actuator_eq[3:], 0.0, atol=equilibrium_tolerance):
         raise ValueError(
             "Equilibrium actuator states must match the equilibrium command."
         )

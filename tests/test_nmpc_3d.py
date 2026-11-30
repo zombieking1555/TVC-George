@@ -19,6 +19,10 @@ def _hover_state() -> np.ndarray:
     return state
 
 
+def _augmented(state: np.ndarray, actuator: np.ndarray) -> np.ndarray:
+    return np.concatenate((state, np.pad(actuator, (0, 5 - actuator.size))))
+
+
 class NMPC3DTests(unittest.TestCase):
     def setUp(self) -> None:
         self.vehicle = VehicleParameters3D()
@@ -88,14 +92,14 @@ class NMPC3DTests(unittest.TestCase):
         physical_state[3:6] = [0.1, -0.05, 0.0]
         physical_state[6:10] = quaternion_from_euler(0.03, -0.02, 0.01)
         physical_state[10:13] = [0.02, -0.01, 0.005]
-        actuator_state = np.array([10.0, 0.04, -0.03])
-        augmented = np.concatenate((physical_state, actuator_state))
+        actuator_state = np.array([10.0, 0.04, -0.03, 0.1, -0.1])
+        augmented = _augmented(physical_state, actuator_state)
         command = np.array([11.0, -0.04, 0.05])
         step = controller.control_period_s
 
         def dynamics(value: np.ndarray) -> np.ndarray:
             actuator = evaluate_actuator_dynamics_3d(
-                value[13:16], command, self.actuators
+                value[13:18], command, self.actuators
             )
             physical = evaluate_dynamics_3d(
                 value[:13],
@@ -128,7 +132,7 @@ class NMPC3DTests(unittest.TestCase):
         antipodal_reference = reference.copy()
         antipodal_reference[6:10] *= -1.0
         initial = np.concatenate(
-            (self.equilibrium_state, self.equilibrium_input)
+            (self.equilibrium_state, np.pad(self.equilibrium_input, (0, 2)))
         )
         sequence = np.tile(self.equilibrium_input, (4, 1))
 
@@ -146,7 +150,7 @@ class NMPC3DTests(unittest.TestCase):
         state[:6] = [0.1, -0.05, 1.08, 0.02, -0.01, 0.03]
         state[6:10] = quaternion_from_euler(0.03, -0.02, 0.01)
         state[10:13] = [0.02, -0.01, 0.005]
-        augmented = np.concatenate((state, self.equilibrium_input))
+        augmented = _augmented(state, self.equilibrium_input)
         references = controller._prepare_reference(self.reference)
         sequences = np.tile(
             self.equilibrium_input, (3, controller.horizon_steps, 1)
@@ -172,7 +176,7 @@ class NMPC3DTests(unittest.TestCase):
         displaced[0] = 0.12
         displaced[3] = -0.03
         displaced[6:10] = quaternion_from_euler(0.02, 0.0, 0.0)
-        initial = np.concatenate((displaced, self.equilibrium_input))
+        initial = _augmented(displaced, self.equilibrium_input)
         reference_sequence = controller._prepare_reference(self.reference)
         initial_cost = controller._cost(
             controller._expand_control_knots(controller._warm_start),
@@ -197,7 +201,7 @@ class NMPC3DTests(unittest.TestCase):
     def test_prediction_respects_thrust_and_gimbal_saturation(self) -> None:
         controller = self.make_controller()
         initial = np.concatenate(
-            (self.equilibrium_state, self.equilibrium_input)
+            (self.equilibrium_state, np.pad(self.equilibrium_input, (0, 2)))
         )
         predicted = controller._rk4_step(initial, [100.0, 1.0, -1.0])
 

@@ -62,7 +62,10 @@ class Actuators3DTests(unittest.TestCase):
         )
 
         np.testing.assert_array_equal(evaluation.actual_control, [10.0, 0.0, 0.0])
-        np.testing.assert_allclose(evaluation.state_derivative, [50.0, 1.0, -2.0])
+        np.testing.assert_allclose(
+            evaluation.state_derivative,
+            [50.0, 0.0, 0.0, np.deg2rad(720.0), -np.deg2rad(720.0)],
+        )
 
     def test_actuator_parameters_validate_per_axis_limits(self) -> None:
         with self.assertRaisesRegex(ValueError, "strictly ordered per axis"):
@@ -78,10 +81,10 @@ class LQR3DTests(unittest.TestCase):
         linearization = controller.linearization
 
         self.assertTrue(linearization.is_equilibrium)
-        self.assertEqual(linearization.A.shape, (15, 15))
-        self.assertEqual(linearization.B.shape, (15, 3))
-        self.assertEqual(controller.analysis.controllability.rank, 13)
-        self.assertEqual(controller.analysis.controllability.state_dimension, 15)
+        self.assertEqual(linearization.A.shape, (17, 17))
+        self.assertEqual(linearization.B.shape, (17, 3))
+        self.assertEqual(controller.analysis.controllability.rank, 15)
+        self.assertEqual(controller.analysis.controllability.state_dimension, 17)
         self.assertEqual(controller.uncontrollable_eigenvalues.size, 2)
         np.testing.assert_allclose(
             controller.uncontrollable_eigenvalues, [0.0, 0.0], atol=5e-8
@@ -90,7 +93,7 @@ class LQR3DTests(unittest.TestCase):
     def test_lqr_stabilizes_controllable_modes_and_keeps_hover_offset(self) -> None:
         _, _, hover, equilibrium_input, controller = _design_controller()
 
-        self.assertEqual(controller.gain.shape, (3, 15))
+        self.assertEqual(controller.gain.shape, (3, 17))
         self.assertTrue(
             np.all(np.real(controller.controllable_closed_loop_eigenvalues) < 0.0)
         )
@@ -195,7 +198,7 @@ class LQR3DTests(unittest.TestCase):
 
         def derivative(value: np.ndarray) -> np.ndarray:
             state = value[:13]
-            actuators = value[13:16]
+            actuators = value[13:18]
             command = controller.command(state, actuators)
             actuator = evaluate_actuator_dynamics_3d(
                 actuators, command, actuator_parameters
@@ -210,7 +213,7 @@ class LQR3DTests(unittest.TestCase):
                 (physical.state_derivative, actuator.state_derivative)
             )
 
-        combined = np.concatenate((physical_state, actuator_state))
+        combined = np.concatenate((physical_state, actuator_state, np.zeros(2)))
         for _ in range(1000):
             k1 = derivative(combined)
             k2 = derivative(combined + 0.5 * dt * k1)
