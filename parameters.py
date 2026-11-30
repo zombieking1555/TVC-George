@@ -1,10 +1,10 @@
 """Backward-compatible re-exports for subsystem-owned configuration dataclasses."""
 
-from actuators import ActuatorParameters3D
-from disturbances import DisturbanceConfig
-from physics_3d import VehicleParameters3D
-from sensors import SensorConfig3D
-from simulation_3d import SimulationConfig3D, simulation_profile_3d
+from tvc_drone.physics.actuators import ActuatorParameters3D
+from tvc_drone.physics.disturbances import DisturbanceConfig
+from tvc_drone.physics.physics_3d import VehicleParameters3D
+from tvc_drone.sensors_estimation.sensors import SensorConfig3D
+from tvc_drone.sim.simulation_3d import SimulationConfig3D, simulation_profile_3d
 
 __all__ = [
     "ActuatorParameters3D",

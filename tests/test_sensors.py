@@ -4,10 +4,9 @@ import unittest
 
 import numpy as np
 
-from attitude import quaternion_from_euler
-from parameters import SensorConfig3D, VehicleParameters3D
-from physics_3d import evaluate_dynamics_3d
-from sensors import SensorSuite3D
+from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
+from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorSuite3D
 
 
 class SensorSuite3DTests(unittest.TestCase):

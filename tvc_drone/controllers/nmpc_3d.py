@@ -8,15 +8,15 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.optimize import minimize
 
-from actuators import (
+from tvc_drone.physics.actuators import (
     ActuatorParameters3D,
     constrain_actuator_state_3d,
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
-from attitude import normalize_quaternion, quaternion_error_rotation_vector
-from physics_3d import VehicleParameters3D, evaluate_dynamics_3d
-from references_3d import ReferenceState3D
+from tvc_drone.physics.attitude import normalize_quaternion, quaternion_error_rotation_vector
+from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
+from tvc_drone.sim.references_3d import ReferenceState3D
 
 _PHYSICAL_STATE_DIMENSION_3D = 13
 _AUGMENTED_STATE_DIMENSION_3D = 18

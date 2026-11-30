@@ -4,14 +4,14 @@ import unittest
 
 import numpy as np
 
-from attitude import (
+from tvc_drone.physics.attitude import (
     normalize_quaternion,
     quaternion_from_euler,
     quaternion_to_euler,
     quaternion_to_rotation_matrix,
 )
-from parameters import VehicleParameters3D
-from physics_3d import (
+from tvc_drone.physics.physics_3d import (
+    VehicleParameters3D,
     evaluate_dynamics_3d,
     ground_contact_geometry_3d,
     gimbal_rotation_matrix,
@@ -19,7 +19,7 @@ from physics_3d import (
     thrust_force_body_3d,
     thrust_torque_about_com_body_3d,
 )
-from simulation_3d import integrate_free_flight_3d
+from tvc_drone.sim.simulation_3d import integrate_free_flight_3d
 
 
 def _rest_state(

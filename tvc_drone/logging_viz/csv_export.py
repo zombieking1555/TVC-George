@@ -8,8 +8,8 @@ from typing import Mapping
 
 import numpy as np
 
-from attitude import interpolate_quaternion_series, quaternion_to_euler
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import interpolate_quaternion_series, quaternion_to_euler
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 SAMPLE_RATE_HZ = 30
 

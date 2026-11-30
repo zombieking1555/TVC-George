@@ -4,9 +4,9 @@ import unittest
 
 import numpy as np
 
-from attitude import quaternion_from_euler
-from evaluation_3d import evaluate_simulation_3d
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.logging_viz.evaluation_3d import evaluate_simulation_3d
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 
 def _result() -> SimulationResult3D:

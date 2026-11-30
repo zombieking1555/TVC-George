@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from attitude import (
+from tvc_drone.physics.attitude import (
     normalize_quaternion,
     quaternion_derivative,
     quaternion_to_rotation_matrix,

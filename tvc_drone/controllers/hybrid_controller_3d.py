@@ -7,15 +7,15 @@ from time import perf_counter
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from actuators import normalize_actuator_state_3d
-from attitude import (
+from tvc_drone.physics.actuators import normalize_actuator_state_3d
+from tvc_drone.physics.attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
 )
-from lqr_3d import LQRController3D
-from nmpc_3d import NonlinearMPCController3D
-from physics_3d import ground_contact_geometry_3d
-from references_3d import ReferenceState3D
+from tvc_drone.controllers.lqr_3d import LQRController3D
+from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
+from tvc_drone.physics.physics_3d import ground_contact_geometry_3d
+from tvc_drone.sim.references_3d import ReferenceState3D
 
 
 @dataclass(frozen=True)

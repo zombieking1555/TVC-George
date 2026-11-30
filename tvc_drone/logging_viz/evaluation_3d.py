@@ -4,8 +4,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from attitude import quaternion_error_rotation_vector
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import quaternion_error_rotation_vector
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 
 @dataclass(frozen=True)

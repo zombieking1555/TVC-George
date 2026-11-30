@@ -7,24 +7,24 @@ import numpy as np
 from numpy.typing import ArrayLike, NDArray
 from scipy.linalg import solve_continuous_are
 
-from actuators import (
+from tvc_drone.physics.actuators import (
     ActuatorParameters3D,
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
-from attitude import (
+from tvc_drone.physics.attitude import (
     normalize_quaternion,
     quaternion_error_rotation_vector,
     quaternion_multiply,
 )
-from control_analysis import (
+from tvc_drone.controllers.control_analysis import (
     LinearizationResult,
     OperatingPointAnalysis,
     controllability_analysis,
     linearize_system,
 )
-from physics_3d import VehicleParameters3D, evaluate_dynamics_3d
-from references_3d import ReferenceState3D
+from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
+from tvc_drone.sim.references_3d import ReferenceState3D
 
 LOCAL_STATE_DIMENSION_3D = 17
 LOCAL_STATE_NAMES_3D = (

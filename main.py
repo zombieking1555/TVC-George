@@ -5,15 +5,15 @@ from time import perf_counter
 import numpy as np
 from matplotlib import pyplot as plt
 
-from analysis_3d import plot_results_3d, plot_trajectory_3d
-from csv_export import save_simulation_3d_csv
-from evaluation_3d import evaluate_simulation_3d
-from hybrid_controller_3d import HybridNMPCController3D
-from lqr_3d import LQRConfig3D, design_lqr_3d
-from nmpc_3d import NonlinearMPCController3D
-from physics_3d import VehicleParameters3D
-from playback_3d import animate_simulation_3d
-from simulation_3d import run_simulation_3d, simulation_profile_3d
+from tvc_drone.logging_viz.analysis_3d import plot_results_3d, plot_trajectory_3d
+from tvc_drone.logging_viz.csv_export import save_simulation_3d_csv
+from tvc_drone.logging_viz.evaluation_3d import evaluate_simulation_3d
+from tvc_drone.controllers.hybrid_controller_3d import HybridNMPCController3D
+from tvc_drone.controllers.lqr_3d import LQRConfig3D, design_lqr_3d
+from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
+from tvc_drone.physics.physics_3d import VehicleParameters3D
+from tvc_drone.logging_viz.playback_3d import animate_simulation_3d
+from tvc_drone.sim.simulation_3d import run_simulation_3d, simulation_profile_3d
 
 SIMULATION_3D_CONFIG = simulation_profile_3d("mild")
 

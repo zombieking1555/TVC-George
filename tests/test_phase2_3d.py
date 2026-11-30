@@ -5,19 +5,18 @@ from dataclasses import replace
 
 import numpy as np
 
-from actuators import evaluate_actuator_dynamics_3d
-from attitude import quaternion_from_euler
-from lqr_3d import design_lqr_3d
-from parameters import (
-    ActuatorParameters3D,
-    SensorConfig3D,
+from tvc_drone.physics.actuators import evaluate_actuator_dynamics_3d
+from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.controllers.lqr_3d import design_lqr_3d
+from tvc_drone.physics.actuators import ActuatorParameters3D
+from tvc_drone.physics.physics_3d import VehicleParameters3D
+from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorSuite3D
+from tvc_drone.sim.references_3d import ReferenceState3D
+from tvc_drone.sim.simulation_3d import (
     SimulationConfig3D,
+    run_simulation_3d,
     simulation_profile_3d,
 )
-from sensors import SensorSuite3D
-from references_3d import ReferenceState3D
-from simulation_3d import run_simulation_3d
-from parameters import VehicleParameters3D
 
 
 class Phase2Configuration3DTests(unittest.TestCase):

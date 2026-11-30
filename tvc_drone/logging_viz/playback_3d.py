@@ -10,18 +10,18 @@ from matplotlib.figure import Figure
 from mpl_toolkits.mplot3d.art3d import Line3D, Poly3DCollection
 from numpy.typing import NDArray
 
-from attitude import (
+from tvc_drone.physics.attitude import (
     interpolate_quaternion,
     normalize_quaternion,
     quaternion_to_euler,
     quaternion_to_rotation_matrix,
 )
-from physics_3d import (
+from tvc_drone.physics.physics_3d import (
     VehicleParameters3D,
     gimbal_rotation_matrix,
     thrust_force_body_3d,
 )
-from simulation_3d import SimulationResult3D
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 PLAYBACK_FPS = 30
 THRUST_ARROW_SCALE_M_PER_N_3D = 0.04

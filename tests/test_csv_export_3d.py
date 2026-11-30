@@ -7,9 +7,9 @@ from pathlib import Path
 
 import numpy as np
 
-from attitude import quaternion_from_euler
-from csv_export import save_simulation_3d_csv
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.logging_viz.csv_export import save_simulation_3d_csv
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 
 def _result() -> SimulationResult3D:

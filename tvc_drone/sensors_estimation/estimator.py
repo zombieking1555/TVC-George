@@ -5,10 +5,10 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from actuators import evaluate_actuator_dynamics
+from tvc_drone.physics.actuators import evaluate_actuator_dynamics
 from parameters import SimulationConfig, VehicleParameters
 from physics import evaluate_dynamics
-from sensors import SensorMeasurement
+from tvc_drone.sensors_estimation.sensors import SensorMeasurement
 
 
 @dataclass(frozen=True)

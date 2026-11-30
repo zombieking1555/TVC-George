@@ -6,7 +6,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from attitude import normalize_quaternion, quaternion_from_euler, quaternion_to_euler
+from tvc_drone.physics.attitude import normalize_quaternion, quaternion_from_euler, quaternion_to_euler
 
 
 def _vector2(value: tuple[float, float], name: str) -> NDArray[np.float64]:

@@ -5,8 +5,8 @@ import matplotlib.pyplot as plt
 from matplotlib.figure import Figure
 from numpy.typing import NDArray
 
-from attitude import quaternion_to_euler
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import quaternion_to_euler
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 
 _MODE_COLORS = {"NMPC": "tab:blue", "LQR": "tab:orange"}

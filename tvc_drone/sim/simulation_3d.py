@@ -5,28 +5,28 @@ from dataclasses import dataclass, field
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from actuators import (
+from tvc_drone.physics.actuators import (
     ActuatorParameters3D,
     constrain_actuator_state_3d,
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
-from attitude import (
+from tvc_drone.physics.attitude import (
     normalize_quaternion,
     quaternion_from_euler,
     quaternion_to_euler,
 )
-from hybrid_controller_3d import HybridNMPCController3D
-from lqr_3d import LQRController3D
-from nmpc_3d import NonlinearMPCController3D
-from physics_3d import (
+from tvc_drone.controllers.hybrid_controller_3d import HybridNMPCController3D
+from tvc_drone.controllers.lqr_3d import LQRController3D
+from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
+from tvc_drone.physics.physics_3d import (
     STATE_DIMENSION_3D,
     VehicleParameters3D,
     evaluate_dynamics_3d,
     resolve_ground_contact_3d,
 )
-from references_3d import ReferenceState3D
-from sensors import SensorConfig3D, SensorSuite3D
+from tvc_drone.sim.references_3d import ReferenceState3D
+from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorSuite3D
 
 
 @dataclass(frozen=True)
@@ -53,7 +53,7 @@ class SimulationConfig3D:
     )
     reference_state: ReferenceState3D = field(
         default_factory=lambda: ReferenceState3D(
-            position_world_m=(0.0, 0.0, 1.0)
+            position_world_m=(0.0, 0.0, 0.5)
         )
     )
     initial_actuator_state: tuple[float, float, float, float, float] = (

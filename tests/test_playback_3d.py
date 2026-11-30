@@ -6,12 +6,11 @@ import numpy as np
 from matplotlib import pyplot as plt
 from mpl_toolkits.mplot3d.art3d import Poly3DCollection
 
-from attitude import quaternion_from_euler, quaternion_to_rotation_matrix
-from analysis_3d import plot_results_3d, plot_trajectory_3d
-from parameters import VehicleParameters3D
-from playback_3d import animate_simulation_3d
-from physics_3d import thrust_force_body_3d
-from simulation_3d import SimulationResult3D
+from tvc_drone.physics.attitude import quaternion_from_euler, quaternion_to_rotation_matrix
+from tvc_drone.logging_viz.analysis_3d import plot_results_3d, plot_trajectory_3d
+from tvc_drone.logging_viz.playback_3d import animate_simulation_3d
+from tvc_drone.physics.physics_3d import VehicleParameters3D, thrust_force_body_3d
+from tvc_drone.sim.simulation_3d import SimulationResult3D
 
 
 def _result() -> SimulationResult3D:

@@ -2,7 +2,7 @@
 
 This project models a single two-axis thrust-vectoring propeller drone in 6-DOF 3D space with actuator-aware nonlinear model-predictive control (NMPC), local 3D LQR hover stabilization, bumpless NMPC-to-LQR handoff, noisy/delayed sensor modeling, inelastic ground contact, 30 Hz CSV logging, and 3D Matplotlib plots/replay.
 
-Run `python main.py` to execute the default `mild` 3D simulation, export a timestamped CSV to `simulation_data/`, print tracking and optimizer diagnostics, and open 3D plots and replay. Edit `SIMULATION_3D_CONFIG` in `main.py` (or `simulation_profile_3d` in `simulation_3d.py`) to configure initial states, 13-state references, timing, sensor settings, and NMPC settings. Non-hover velocity or attitude references use the full-state NMPC controller without an LQR handoff.
+Run `python main.py` to execute the default `mild` 3D simulation, export a timestamped CSV to `simulation_data/`, print tracking and optimizer diagnostics, and open 3D plots and replay. Edit `SIMULATION_3D_CONFIG` in `main.py` (or `simulation_profile_3d` in `tvc_drone/sim/simulation_3d.py`) to configure initial states, 13-state references, timing, sensor settings, and NMPC settings. Non-hover velocity or attitude references use the full-state NMPC controller without an LQR handoff.
 
 ## Setup and run
 
@@ -23,61 +23,16 @@ python -m unittest discover -s tests -v
 
 ## Project structure
 
-- `main.py` configures and runs the NMPC simulation, plots, CSV export, and
-  playback using the mild imperfection profile by default.
-- `parameters.py` defines SI-unit vehicle properties, initial conditions, and
-  2D/3D simulation inputs, including `SimulationConfig3D`.
-- `controller.py` defines angle wrapping and the state-feedback controller
-  protocol.
-- `actuators.py` shares actuator response equations between simulation and
-  control analysis.
-- `sensors.py` generates independently configured, reproducible measurements
-  for position, velocity, attitude, gyroscope, thrust, and gimbal encoder
-  channels, with `SensorSuite3D`/`SensorConfig3D` for 3D measurements and
-  accelerometer specific force.
-- `estimator.py` provides an optional extended Kalman filter over physical
-  state, actuator state, and gyroscope bias.
-- `disturbances.py` supplies repeatable external-force and torque histories
-  to the physical equations of motion.
-- `physics.py` evaluates the controller-independent nonlinear model
-  `xdot=f(x,u)`, forces, and torque.
-- `attitude.py` provides scalar-first unit-quaternion operations for body-to-
-  world attitude propagation and Euler-angle display conversion.
-- `physics_3d.py` evaluates the 13-state six-degree-of-freedom model and the
-  cuboid/propeller-disk contact geometry for one thrust source and two nested
-  gimbal axes.
-- `simulation_3d.py` integrates fixed-input and sampled 3D runs with
-  collision-aware substeps and inelastic ground contact.
-- `analysis_3d.py` plots 3D state, control, and trajectory histories.
-- `evaluation_3d.py` reports 3D tracking error and controller handoff metrics.
-- `playback_3d.py` animates the vehicle, ground, center of mass, opposite-thrust
-  direction, gimbal, and trajectories.
-- `references.py` defines static reference states and time-varying reference
-  helpers.
-- `control_analysis.py` computes equilibria residuals, numerical linearization,
-  and controllability diagnostics.
-- `augmented_dynamics.py` combines physical and actuator-state derivatives
-  without coupling them to a controller.
-- `lqr.py` designs continuous-time LQR state feedback around an explicitly
-  supplied physical or actuator-aware equilibrium.
-- `lqr_3d.py` linearizes the 3D plant in minimal attitude-error coordinates,
-  checks controllability, and designs LQR over the vehicle and three actuator
-  states.
-- `nmpc_3d.py` predicts nonlinear 3D rigid-body and actuator dynamics over a
-  bounded horizon with one thrust target and two gimbal targets.
-- `hybrid_controller_3d.py` qualifies a stable 3D hover region and performs a
-  bumpless transition from 3D NMPC to 3D LQR.
-- `references_3d.py` defines validated 13-state 3D references.
-- `nmpc.py` performs bounded nonlinear finite-horizon feedback using the
-  shared augmented vehicle and actuator model.
-- `simulation.py` integrates fixed-input or state-feedback runs and
-  records state/reference/control/force histories.
-- `analysis.py` plots actual/reference states, control histories, and
-  controller comparisons.
-- `playback.py` animates the vehicle in 2D at 30 frames per second and displays
-  the live state and thrust values.
-- `tests/` contains focused checks of the force, moment, and integration.
-- `requirements.txt` lists the dependencies used by Version 0.1.
+- `main.py` — entry point: configures and runs the 3D NMPC/LQR simulation, CSV export, plots, and replay (mild profile by default).
+- `parameters.py` — temporary re-export shim for subsystem-owned configs (kept for compatibility; prefer importing from `tvc_drone` modules).
+- `tvc_drone/` — main package:
+  - `physics/` — `attitude.py`, `physics_3d.py`, `actuators.py`, `disturbances.py` (dormant 2D; 3D upgrade later)
+  - `controllers/` — `lqr_3d.py`, `nmpc_3d.py`, `hybrid_controller_3d.py`, `control_analysis.py`
+  - `sim/` — `simulation_3d.py`, `references_3d.py`
+  - `sensors_estimation/` — `sensors.py`, `estimator.py` (dormant 2D EKF; 3D upgrade later)
+  - `logging_viz/` — `csv_export.py`, `evaluation_3d.py`, `analysis_3d.py`, `playback_3d.py`
+- `tests/` — unit and integration tests for the 3D simulator.
+- `requirements.txt` — Python dependencies.
 
 ## Model, coordinates, and equations
 

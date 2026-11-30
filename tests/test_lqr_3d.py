@@ -4,12 +4,11 @@ import unittest
 
 import numpy as np
 
-from actuators import evaluate_actuator_dynamics_3d
-from attitude import normalize_quaternion, quaternion_from_euler, quaternion_to_euler
-from lqr_3d import design_lqr_3d
-from parameters import ActuatorParameters3D, VehicleParameters3D
-from physics_3d import evaluate_dynamics_3d
-from references_3d import ReferenceState3D
+from tvc_drone.physics.actuators import ActuatorParameters3D, evaluate_actuator_dynamics_3d
+from tvc_drone.physics.attitude import normalize_quaternion, quaternion_from_euler, quaternion_to_euler
+from tvc_drone.controllers.lqr_3d import design_lqr_3d
+from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
+from tvc_drone.sim.references_3d import ReferenceState3D
 
 
 def _hover_state(position=(0.0, 0.0, 0.0)) -> np.ndarray:

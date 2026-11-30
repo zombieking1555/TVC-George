@@ -6,11 +6,12 @@ from unittest.mock import patch
 
 import numpy as np
 
-from attitude import quaternion_from_euler
-from hybrid_controller_3d import HybridNMPCController3D
-from lqr_3d import LQRController3D, design_lqr_3d
-from nmpc_3d import NonlinearMPCController3D
-from parameters import ActuatorParameters3D, VehicleParameters3D
+from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.controllers.hybrid_controller_3d import HybridNMPCController3D
+from tvc_drone.controllers.lqr_3d import LQRController3D, design_lqr_3d
+from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
+from tvc_drone.physics.actuators import ActuatorParameters3D
+from tvc_drone.physics.physics_3d import VehicleParameters3D
 
 
 def _hover_state() -> np.ndarray:

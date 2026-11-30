@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import numpy as np
 from numpy.typing import NDArray
 
-from attitude import normalize_quaternion
+from tvc_drone.physics.attitude import normalize_quaternion
 
 
 @dataclass(frozen=True)
