@@ -93,6 +93,8 @@ def main() -> None:
         gravity_m_s2=gravity_m_s2,
         integration_step_s=integration_step_s,
         sensor_config=simulation_config.sensor_config,
+        disturbance_config=simulation_config.disturbance_config,
+        estimator_config=simulation_config.estimator_config,
     )
     simulation_elapsed_s = perf_counter() - simulation_started_s
     csv_path = save_simulation_3d_csv(

@@ -16,6 +16,11 @@ from tvc_drone.physics.attitude import (
     quaternion_from_euler,
     quaternion_to_euler,
 )
+from tvc_drone.physics.disturbances import (
+    DisturbanceConfig,
+    DisturbanceProfile,
+    DisturbanceSample,
+)
 from tvc_drone.controllers.hybrid_controller_3d import HybridNMPCController3D
 from tvc_drone.controllers.lqr_3d import LQRController3D
 from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
@@ -26,6 +31,10 @@ from tvc_drone.physics.physics_3d import (
     resolve_ground_contact_3d,
 )
 from tvc_drone.sim.references_3d import ReferenceState3D
+from tvc_drone.sensors_estimation.estimator import (
+    EstimatorConfig,
+    ExtendedKalmanFilter,
+)
 from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorSuite3D
 
 
@@ -67,6 +76,10 @@ class SimulationConfig3D:
     actuator_parameters: ActuatorParameters3D = field(
         default_factory=ActuatorParameters3D
     )
+    disturbance_config: DisturbanceConfig = field(
+        default_factory=DisturbanceConfig
+    )
+    estimator_config: EstimatorConfig = field(default_factory=EstimatorConfig)
     profile_name: str = "ideal"
 
     def __post_init__(self) -> None:
@@ -109,6 +122,10 @@ class SimulationConfig3D:
             raise ValueError("sensor_config must be a SensorConfig3D.")
         if not isinstance(self.actuator_parameters, ActuatorParameters3D):
             raise ValueError("actuator_parameters must be an ActuatorParameters3D.")
+        if not isinstance(self.disturbance_config, DisturbanceConfig):
+            raise ValueError("disturbance_config must be a DisturbanceConfig.")
+        if not isinstance(self.estimator_config, EstimatorConfig):
+            raise ValueError("estimator_config must be an EstimatorConfig.")
         if not isinstance(self.profile_name, str) or not self.profile_name:
             raise ValueError("profile_name must be a non-empty string.")
 
@@ -146,6 +163,20 @@ def simulation_profile_3d(name: str, **overrides: object) -> SimulationConfig3D:
             "actuator_parameters": ActuatorParameters3D(
                 gimbal_deadband_rad=(np.deg2rad(0.05),) * 2,
                 gimbal_position_resolution_rad=(np.deg2rad(0.1),) * 2,
+            ),
+            "estimator_config": EstimatorConfig(enabled=True),
+            "disturbance_config": DisturbanceConfig(
+                enabled=True,
+                constant_force_world_n=(0.01, 0.01, -0.01),
+                periodic_force_amplitude_world_n=(0.08, 0.08, 0.08),
+                periodic_force_period_s=8.0,
+                constant_torque_body_nm=(0.005, 0.005, 0.0),
+                periodic_torque_amplitude_body_nm=(0.01, 0.01, 0.0),
+                periodic_torque_period_s=6.0,
+                stochastic_force_std_n=(0.02, 0.02, 0.02),
+                stochastic_torque_std_body_nm=(0.003, 0.003, 0.0),
+                stochastic_update_frequency_hz=20.0,
+                random_seed=314,
             ),
         }
     else:
@@ -192,6 +223,10 @@ class SimulationResult3D:
     controller_updated: NDArray[np.bool_] | None = None
     delivered_command: NDArray[np.float64] | None = None
     actual_gimbal_rate_rad_s: NDArray[np.float64] | None = None
+    estimated_state: NDArray[np.float64] | None = None
+    estimated_actuator_state: NDArray[np.float64] | None = None
+    disturbance_force_world_n: NDArray[np.float64] | None = None
+    disturbance_torque_body_nm: NDArray[np.float64] | None = None
 
     @property
     def position_world_m(self) -> NDArray[np.float64]:
@@ -346,6 +381,8 @@ def run_simulation_3d(
     gravity_m_s2: float = 9.81,
     sensor_config: SensorConfig3D = SensorConfig3D(),
     integration_step_s: float = 0.005,
+    disturbance_config: DisturbanceConfig = DisturbanceConfig(),
+    estimator_config: EstimatorConfig = EstimatorConfig(),
 ) -> SimulationResult3D:
     """Run sampled 3D feedback using sensor measurements and held commands.
 
@@ -440,8 +477,30 @@ def run_simulation_3d(
     measured_actuators = np.empty((count, 5), dtype=float)
     net_forces = np.empty((count, 3), dtype=float)
     net_torques = np.empty((count, 3), dtype=float)
+    estimated_states = (
+        np.empty((count, STATE_DIMENSION_3D), dtype=float)
+        if estimator_config.enabled
+        else None
+    )
+    estimated_actuators = (
+        np.empty((count, 5), dtype=float)
+        if estimator_config.enabled
+        else None
+    )
+    disturbance_forces = (
+        np.empty((count, 3), dtype=float)
+        if disturbance_config.enabled
+        else None
+    )
+    disturbance_torques = (
+        np.empty((count, 3), dtype=float)
+        if disturbance_config.enabled
+        else None
+    )
     references = np.broadcast_to(reference, (count, reference.size)).copy()
     sensor_suite = SensorSuite3D(sensor_config)
+    disturbances = DisturbanceProfile(disturbance_config)
+    estimator: ExtendedKalmanFilter | None = None
     applied_command = actuator[:3].copy()
     command = applied_command[:3].copy()
     mode = (
@@ -454,18 +513,27 @@ def run_simulation_3d(
     controller_updated = np.zeros(count, dtype=bool)
 
     def derivative(
-        augmented_state: NDArray[np.float64], command: NDArray[np.float64]
+        eval_time_s: float,
+        augmented_state: NDArray[np.float64],
+        command: NDArray[np.float64],
     ) -> NDArray[np.float64]:
         physical = augmented_state[:STATE_DIMENSION_3D]
         actuator_value = augmented_state[STATE_DIMENSION_3D:]
         actuator_eval = evaluate_actuator_dynamics_3d(
             actuator_value, command, actuator_parameters
         )
+        disturbance = (
+            disturbances.evaluate(eval_time_s)
+            if disturbance_config.enabled
+            else DisturbanceSample(np.zeros(3, dtype=float), np.zeros(3, dtype=float))
+        )
         physical_eval = evaluate_dynamics_3d(
             physical,
             actuator_eval.actual_control,
             vehicle,
             gravity_m_s2,
+            external_force_world_n=disturbance.force_world_n,
+            external_torque_body_nm=disturbance.torque_body_nm,
         )
         return np.concatenate(
             (physical_eval.state_derivative, actuator_eval.state_derivative)
@@ -478,11 +546,18 @@ def run_simulation_3d(
         actuator_eval = evaluate_actuator_dynamics_3d(
             current_actuator, applied_command, actuator_parameters
         )
+        disturbance = (
+            disturbances.evaluate(float(time_s))
+            if disturbance_config.enabled
+            else DisturbanceSample(np.zeros(3, dtype=float), np.zeros(3, dtype=float))
+        )
         plant_eval = evaluate_dynamics_3d(
             current_state,
             actuator_eval.actual_control,
             vehicle,
             gravity_m_s2,
+            external_force_world_n=disturbance.force_world_n,
+            external_torque_body_nm=disturbance.torque_body_nm,
         )
         sensor_actuator_state = np.concatenate(
             (actuator_eval.actual_control, current_actuator[3:5])
@@ -495,6 +570,31 @@ def run_simulation_3d(
         )
         measured_state = measurement.physical_state
         measured_actuator = measurement.actuator_state
+        feedback_state = measured_state
+        feedback_actuator = measured_actuator
+        state_source = "sensor_measurement"
+        if estimator_config.enabled:
+            if estimator is None:
+                estimator = ExtendedKalmanFilter(
+                    vehicle,
+                    actuator_parameters,
+                    sensor_config,
+                    estimator_config,
+                    measurement,
+                    gravity_m_s2=gravity_m_s2,
+                    initial_time_s=float(time_s),
+                )
+                feedback_state = estimator.physical_state.copy()
+                feedback_actuator = estimator.actuator_state.copy()
+            else:
+                feedback_state, feedback_actuator = estimator.update(
+                    float(time_s), measurement, applied_command
+                )
+            assert estimated_states is not None
+            assert estimated_actuators is not None
+            estimated_states[index] = feedback_state
+            estimated_actuators[index] = feedback_actuator
+            state_source = "estimated_state"
 
         update_controller = (
             not isinstance(controller, HybridNMPCController3D)
@@ -507,21 +607,21 @@ def run_simulation_3d(
             if isinstance(controller, HybridNMPCController3D):
                 command, mode = controller.update(
                     float(time_s),
-                    measured_state,
-                    measured_actuator,
+                    feedback_state,
+                    feedback_actuator,
                     reference,
-                    handoff_gimbal_rate_rad_s=measured_actuator[3:5],
-                    handoff_state_source="sensor_measurement",
+                    handoff_gimbal_rate_rad_s=feedback_actuator[3:5],
+                    handoff_state_source=state_source,
                 )
             elif isinstance(controller, NonlinearMPCController3D):
                 command = controller.command(
-                    measured_state, measured_actuator, reference
+                    feedback_state, feedback_actuator, reference
                 )
                 mode = "NMPC"
             else:
                 command = controller.command(
-                    measured_state,
-                    measured_actuator,
+                    feedback_state,
+                    feedback_actuator,
                     reference_state=reference,
                 )
                 mode = "LQR"
@@ -544,6 +644,9 @@ def run_simulation_3d(
         measured_actuators[index] = measured_actuator
         net_forces[index] = plant_eval.net_force_world_n
         net_torques[index] = plant_eval.net_torque_body_nm
+        if disturbance_forces is not None and disturbance_torques is not None:
+            disturbance_forces[index] = disturbance.force_world_n
+            disturbance_torques[index] = disturbance.torque_body_nm
 
         if index + 1 == count:
             break
@@ -555,22 +658,23 @@ def run_simulation_3d(
                 vehicle,
                 min(integration_step_s, interval_s - elapsed_s),
             )
-            k1 = derivative(augmented, command)
+            substep_time_s = float(time_s) + elapsed_s
+            k1 = derivative(substep_time_s, augmented, command)
             stage = augmented + 0.5 * step_s * k1
             stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
                 stage[STATE_DIMENSION_3D:], actuator_parameters
             )
-            k2 = derivative(stage, command)
+            k2 = derivative(substep_time_s + 0.5 * step_s, stage, command)
             stage = augmented + 0.5 * step_s * k2
             stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
                 stage[STATE_DIMENSION_3D:], actuator_parameters
             )
-            k3 = derivative(stage, command)
+            k3 = derivative(substep_time_s + 0.5 * step_s, stage, command)
             stage = augmented + step_s * k3
             stage[STATE_DIMENSION_3D:] = constrain_actuator_state_3d(
                 stage[STATE_DIMENSION_3D:], actuator_parameters
             )
-            k4 = derivative(stage, command)
+            k4 = derivative(substep_time_s + step_s, stage, command)
             augmented = augmented + (step_s / 6.0) * (
                 k1 + 2.0 * k2 + 2.0 * k3 + k4
             )
@@ -601,4 +705,8 @@ def run_simulation_3d(
         controller_updated=controller_updated,
         delivered_command=delivered_commands,
         actual_gimbal_rate_rad_s=actual_gimbal_rates,
+        estimated_state=estimated_states,
+        estimated_actuator_state=estimated_actuators,
+        disturbance_force_world_n=disturbance_forces,
+        disturbance_torque_body_nm=disturbance_torques,
     )

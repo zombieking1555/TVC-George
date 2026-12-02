@@ -89,7 +89,7 @@ def save_simulation_3d_csv(
     euler_angles = np.vstack(
         [quaternion_to_euler(quaternion) for quaternion in sampled_state[:, 6:10]]
     )
-    optional_columns = (
+    optional_columns = [
         *(f"reference_{name}" for name in _STATE_COLUMNS_3D),
         *(f"measured_{name}" for name in _STATE_COLUMNS_3D),
         "measured_thrust_n",
@@ -104,12 +104,65 @@ def save_simulation_3d_csv(
         "net_torque_y_nm",
         "net_torque_z_nm",
         "controller_mode",
+    ]
+    extra_blocks: list[np.ndarray] = []
+    if result.estimated_state is not None:
+        sampled_est_state = _interpolate_rows(
+            result.time_s, result.estimated_state, sample_times
+        )
+        sampled_est_state[:, 6:10] = interpolate_quaternion_series(
+            result.time_s, result.estimated_state[:, 6:10], sample_times
+        )
+        optional_columns.extend(f"estimated_{name}" for name in _STATE_COLUMNS_3D)
+        extra_blocks.append(sampled_est_state)
+    if result.estimated_actuator_state is not None:
+        sampled_est_act = _interpolate_rows(
+            result.time_s, result.estimated_actuator_state, sample_times
+        )
+        optional_columns.extend(
+            (
+                "estimated_thrust_n",
+                "estimated_gimbal_1_rad",
+                "estimated_gimbal_2_rad",
+                "estimated_gimbal_rate_1_rad_s",
+                "estimated_gimbal_rate_2_rad_s",
+            )
+        )
+        extra_blocks.append(sampled_est_act)
+    if result.disturbance_force_world_n is not None:
+        sampled_dist_force = _interpolate_rows(
+            result.time_s, result.disturbance_force_world_n, sample_times
+        )
+        optional_columns.extend(
+            (
+                "disturbance_force_x_n",
+                "disturbance_force_y_n",
+                "disturbance_force_z_n",
+            )
+        )
+        extra_blocks.append(sampled_dist_force)
+    if result.disturbance_torque_body_nm is not None:
+        sampled_dist_torque = _interpolate_rows(
+            result.time_s, result.disturbance_torque_body_nm, sample_times
+        )
+        optional_columns.extend(
+            (
+                "disturbance_torque_x_nm",
+                "disturbance_torque_y_nm",
+                "disturbance_torque_z_nm",
+            )
+        )
+        extra_blocks.append(sampled_dist_torque)
+    sampled_extras = (
+        np.hstack(extra_blocks)
+        if extra_blocks
+        else np.empty((sample_times.size, 0), dtype=float)
     )
 
     if output_directory is None:
         output_directory = config.output_directory
     if output_directory is None:
-        output_directory = Path(__file__).resolve().parent / "simulation_data"
+        output_directory = Path(__file__).resolve().parents[2] / "simulation_data"
     output_directory.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     output_path = output_directory / f"simulation_3d_{timestamp}.csv"
@@ -158,6 +211,7 @@ def save_simulation_3d_csv(
                         sample_count - 1,
                     )
                 ]),
+                *sampled_extras[index],
             )
             for index, time_s in enumerate(sample_times)
         )

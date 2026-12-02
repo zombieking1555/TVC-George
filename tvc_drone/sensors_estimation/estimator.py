@@ -1,253 +1,432 @@
-"""A small EKF for the nominal vehicle, actuator, and gyro-bias state."""
+"""3D error-state Extended Kalman Filter for vehicle, actuator, and gyro-bias states."""
 
 from dataclasses import dataclass
 
 import numpy as np
-from numpy.typing import NDArray
+from numpy.typing import ArrayLike, NDArray
 
-from tvc_drone.physics.actuators import evaluate_actuator_dynamics
-from parameters import SimulationConfig, VehicleParameters
-from physics import evaluate_dynamics
-from tvc_drone.sensors_estimation.sensors import SensorMeasurement
+from tvc_drone.physics.actuators import (
+    ActuatorParameters3D,
+    constrain_actuator_state_3d,
+    evaluate_actuator_dynamics_3d,
+)
+from tvc_drone.physics.attitude import (
+    normalize_quaternion,
+    quaternion_error_rotation_vector,
+    quaternion_multiply,
+)
+from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
+from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorMeasurement3D
+
+_ERROR_DIMENSION_3D = 20
+
+
+def _rotation_vector_to_quaternion(
+    rotation_vector: NDArray[np.float64],
+) -> NDArray[np.float64]:
+    angle = float(np.linalg.norm(rotation_vector))
+    if angle < 1e-12:
+        return normalize_quaternion(np.concatenate(([1.0], 0.5 * rotation_vector)))
+    return np.array(
+        [
+            np.cos(0.5 * angle),
+            *(rotation_vector * (np.sin(0.5 * angle) / angle)),
+        ],
+        dtype=float,
+    )
 
 
 @dataclass(frozen=True)
 class EstimatorConfig:
-    """Discrete EKF tuning for [vehicle, actuators, gyro bias] state."""
+    """Discrete 3D EKF tuning for [vehicle(12), actuators(5), gyro_bias(3)]."""
 
     enabled: bool = False
     process_noise_std: tuple[float, ...] = (
-        0.02,
-        0.02,
-        0.10,
-        0.10,
-        0.01,
-        0.05,
-        0.05,
-        0.01,
-        0.05,
-        0.002,
+        0.02, 0.02, 0.02,       # position (m)
+        0.10, 0.10, 0.10,       # velocity (m/s)
+        0.01, 0.01, 0.01,       # attitude rotation vector (rad)
+        0.05, 0.05, 0.05,       # angular velocity (rad/s)
+        0.05,                   # thrust (N)
+        0.01, 0.01,             # gimbal angles (rad)
+        0.05, 0.05,             # gimbal rates (rad/s)
+        0.002, 0.002, 0.002,    # gyro bias (rad/s)
     )
     initial_state_std: tuple[float, ...] = (
-        0.5,
-        0.5,
-        0.5,
-        0.5,
-        0.2,
-        0.3,
-        1.0,
-        0.1,
-        0.3,
-        0.05,
+        0.5, 0.5, 0.5,          # position (m)
+        0.5, 0.5, 0.5,          # velocity (m/s)
+        0.2, 0.2, 0.2,          # attitude rotation vector (rad)
+        0.3, 0.3, 0.3,          # angular velocity (rad/s)
+        1.0,                    # thrust (N)
+        0.1, 0.1,               # gimbal angles (rad)
+        0.3, 0.3,               # gimbal rates (rad/s)
+        0.05, 0.05, 0.05,       # gyro bias (rad/s)
     )
 
     def __post_init__(self) -> None:
         process = np.asarray(self.process_noise_std, dtype=float)
         initial = np.asarray(self.initial_state_std, dtype=float)
-        if process.shape != (10,) or not np.all(np.isfinite(process)) or np.any(process < 0.0):
-            raise ValueError("process_noise_std must contain ten finite non-negative values.")
-        if initial.shape != (10,) or not np.all(np.isfinite(initial)) or np.any(initial <= 0.0):
-            raise ValueError("initial_state_std must contain ten finite positive values.")
+        if (
+            process.shape != (_ERROR_DIMENSION_3D,)
+            or not np.all(np.isfinite(process))
+            or np.any(process < 0.0)
+        ):
+            raise ValueError(
+                f"process_noise_std must contain {_ERROR_DIMENSION_3D} finite non-negative values."
+            )
+        if (
+            initial.shape != (_ERROR_DIMENSION_3D,)
+            or not np.all(np.isfinite(initial))
+            or np.any(initial <= 0.0)
+        ):
+            raise ValueError(
+                f"initial_state_std must contain {_ERROR_DIMENSION_3D} finite positive values."
+            )
 
 
 class ExtendedKalmanFilter:
-    """Estimate physical state and actuator outputs from delayed measurements."""
+    """Estimate 3D physical, actuator, and gyro-bias states from delayed sensors."""
 
     def __init__(
         self,
-        vehicle: VehicleParameters,
-        simulation_config: SimulationConfig,
+        vehicle: VehicleParameters3D,
+        actuator_parameters: ActuatorParameters3D,
+        sensor_config: SensorConfig3D,
         estimator_config: EstimatorConfig,
-        initial_measurement: SensorMeasurement,
+        initial_measurement: SensorMeasurement3D,
+        *,
+        gravity_m_s2: float = 9.81,
         initial_time_s: float = 0.0,
     ) -> None:
         self.vehicle = vehicle
-        self.simulation_config = simulation_config
+        self.actuator_parameters = actuator_parameters
+        self.sensor_config = sensor_config
         self.estimator_config = estimator_config
-        self.state = np.concatenate(
-            (
-                initial_measurement.physical_state,
-                initial_measurement.actuator_state,
-                np.zeros(1, dtype=float),
-            )
+        self.gravity_m_s2 = float(gravity_m_s2)
+
+        self.physical_state = initial_measurement.physical_state.copy()
+        self.physical_state[6:10] = normalize_quaternion(self.physical_state[6:10])
+        self.actuator_state = constrain_actuator_state_3d(
+            initial_measurement.actuator_state, actuator_parameters
         )
-        self.covariance = np.diag(
-            np.square(estimator_config.initial_state_std)
-        )
+        self.gyro_bias = np.zeros(3, dtype=float)
+        self.covariance = np.diag(np.square(estimator_config.initial_state_std))
         self.time_s = float(initial_time_s)
-        self._last_measurement_times = np.full(9, -np.inf, dtype=float)
+        # Track last seen sample time per logical channel:
+        # pos(3), vel(3), att(1), gyro(3), thrust(1), gimbal(2), gimbal_rate(2) = 15
+        self._last_channel_times = np.full(15, -np.inf, dtype=float)
         self._measurement_update(initial_measurement)
 
     def update(
         self,
         time_s: float,
-        measurement: SensorMeasurement,
-        applied_command: NDArray[np.float64] | None,
+        measurement: SensorMeasurement3D,
+        applied_command: ArrayLike | None,
     ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
-        """Predict with the previous held command, then fuse new sensor samples."""
+        """Predict with the previous held command, then fuse new 3D sensor samples."""
         if not np.isfinite(time_s) or time_s < self.time_s - 1e-12:
             raise ValueError("Estimator update time must be finite and non-decreasing.")
-        elapsed_s = max(0.0, time_s - self.time_s)
+        elapsed_s = max(0.0, float(time_s) - self.time_s)
         if elapsed_s > 0.0 and applied_command is not None:
             self._predict(elapsed_s, np.asarray(applied_command, dtype=float))
         self.time_s = float(time_s)
         self._measurement_update(measurement)
-        return self.state[:6].copy(), self.state[6:9].copy()
+        return self.physical_state.copy(), self.actuator_state.copy()
 
-    def _derivative(
+    def _nominal_derivative(
         self,
-        state: NDArray[np.float64],
+        physical: NDArray[np.float64],
+        actuator: NDArray[np.float64],
+        command: NDArray[np.float64],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        actuator_eval = evaluate_actuator_dynamics_3d(
+            actuator,
+            command,
+            self.actuator_parameters,
+            apply_command_imperfections=False,
+        )
+        physical_eval = evaluate_dynamics_3d(
+            physical,
+            actuator_eval.actual_control,
+            self.vehicle,
+            self.gravity_m_s2,
+        )
+        return physical_eval.state_derivative, actuator_eval.state_derivative
+
+    def _error_dynamics(
+        self,
+        base_physical: NDArray[np.float64],
+        base_actuator: NDArray[np.float64],
+        base_bias: NDArray[np.float64],
+        error_state: NDArray[np.float64],
         command: NDArray[np.float64],
     ) -> NDArray[np.float64]:
-        actuator = evaluate_actuator_dynamics(
-            state[6:9], command, self.simulation_config
+        physical = base_physical.copy()
+        physical[:6] += error_state[:6]
+        physical[6:10] = normalize_quaternion(
+            quaternion_multiply(
+                base_physical[6:10],
+                _rotation_vector_to_quaternion(error_state[6:9]),
+            )
         )
-        physical = evaluate_dynamics(
-            state[:6],
-            actuator.actual_control,
-            self.vehicle,
-            self.simulation_config.gravity_m_s2,
+        physical[10:13] += error_state[9:12]
+        actuator = constrain_actuator_state_3d(
+            base_actuator + error_state[12:17], self.actuator_parameters
         )
+        _ = base_bias + error_state[17:20]
+        phys_dot, act_dot = self._nominal_derivative(physical, actuator, command)
         return np.concatenate(
-            (physical.state_derivative, actuator.state_derivative, [0.0])
+            (
+                phys_dot[:6],
+                physical[10:13],
+                phys_dot[10:13],
+                act_dot,
+                np.zeros(3, dtype=float),
+            )
         )
 
-    def _predict(
+    def _jacobian(
         self,
-        elapsed_s: float,
+        base_physical: NDArray[np.float64],
+        base_actuator: NDArray[np.float64],
+        base_bias: NDArray[np.float64],
         command: NDArray[np.float64],
-    ) -> None:
-        if command.shape != (2,) or not np.all(np.isfinite(command)):
-            raise ValueError("applied_command must contain finite thrust and gimbal values.")
-        steps = max(1, int(np.ceil(elapsed_s / 0.02)))
-        step_s = elapsed_s / steps
-        continuous_jacobian = self._jacobian(self.state, command)
-        transition = np.eye(10) + continuous_jacobian * elapsed_s
-        process_variance = np.square(self.estimator_config.process_noise_std)
-        process_variance[9] = max(
-            process_variance[9],
-            self.simulation_config.sensor_config.gyro_bias_drift_std_rad_s_sqrt_s
-            ** 2,
+    ) -> NDArray[np.float64]:
+        jacobian = np.empty((_ERROR_DIMENSION_3D, _ERROR_DIMENSION_3D), dtype=float)
+        step = 1e-6
+        for index in range(_ERROR_DIMENSION_3D):
+            offset = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            offset[index] = step
+            plus = self._error_dynamics(
+                base_physical, base_actuator, base_bias, offset, command
+            )
+            minus = self._error_dynamics(
+                base_physical, base_actuator, base_bias, -offset, command
+            )
+            jacobian[:, index] = (plus - minus) / (2.0 * step)
+        return jacobian
+
+    def _predict(self, elapsed_s: float, command: NDArray[np.float64]) -> None:
+        if command.shape != (3,) or not np.all(np.isfinite(command)):
+            raise ValueError("applied_command must contain three finite values.")
+        continuous_jacobian = self._jacobian(
+            self.physical_state, self.actuator_state, self.gyro_bias, command
         )
+        transition = np.eye(_ERROR_DIMENSION_3D) + continuous_jacobian * elapsed_s
+        process_variance = np.square(self.estimator_config.process_noise_std)
+        gyro_drift_var = np.square(
+            self.sensor_config.gyro_bias_drift_std_rad_s_sqrt_s
+        )
+        process_variance[17:20] = np.maximum(process_variance[17:20], gyro_drift_var)
         self.covariance = (
             transition @ self.covariance @ transition.T
             + np.diag(process_variance * elapsed_s)
         )
+
+        steps = max(1, int(np.ceil(elapsed_s / 0.01)))
+        step_s = elapsed_s / steps
+        physical = self.physical_state.copy()
+        actuator = self.actuator_state.copy()
         for _ in range(steps):
-            current = self.state
-            first = self._derivative(current, command)
-            second = self._derivative(current + 0.5 * step_s * first, command)
-            third = self._derivative(current + 0.5 * step_s * second, command)
-            fourth = self._derivative(current + step_s * third, command)
-            self.state = current + step_s * (
-                first + 2.0 * second + 2.0 * third + fourth
-            ) / 6.0
+            k1_p, k1_a = self._nominal_derivative(physical, actuator, command)
+            p2 = physical + 0.5 * step_s * k1_p
+            p2[6:10] = normalize_quaternion(p2[6:10])
+            a2 = constrain_actuator_state_3d(
+                actuator + 0.5 * step_s * k1_a, self.actuator_parameters
+            )
+            k2_p, k2_a = self._nominal_derivative(p2, a2, command)
+            p3 = physical + 0.5 * step_s * k2_p
+            p3[6:10] = normalize_quaternion(p3[6:10])
+            a3 = constrain_actuator_state_3d(
+                actuator + 0.5 * step_s * k2_a, self.actuator_parameters
+            )
+            k3_p, k3_a = self._nominal_derivative(p3, a3, command)
+            p4 = physical + step_s * k3_p
+            p4[6:10] = normalize_quaternion(p4[6:10])
+            a4 = constrain_actuator_state_3d(
+                actuator + step_s * k3_a, self.actuator_parameters
+            )
+            k4_p, k4_a = self._nominal_derivative(p4, a4, command)
+            physical = physical + (step_s / 6.0) * (
+                k1_p + 2.0 * k2_p + 2.0 * k3_p + k4_p
+            )
+            physical[6:10] = normalize_quaternion(physical[6:10])
+            actuator = constrain_actuator_state_3d(
+                actuator + (step_s / 6.0) * (k1_a + 2.0 * k2_a + 2.0 * k3_a + k4_a),
+                self.actuator_parameters,
+            )
+        self.physical_state = physical
+        self.actuator_state = actuator
         self.covariance = 0.5 * (self.covariance + self.covariance.T)
 
-    def _jacobian(
-        self,
-        state: NDArray[np.float64],
-        command: NDArray[np.float64],
-    ) -> NDArray[np.float64]:
-        jacobian = np.empty((10, 10), dtype=float)
-        for index in range(10):
-            step = 1e-6 * max(1.0, abs(float(state[index])))
-            offset = np.zeros(10, dtype=float)
-            offset[index] = step
-            jacobian[:, index] = (
-                self._derivative(state + offset, command)
-                - self._derivative(state - offset, command)
-            ) / (2.0 * step)
-        return jacobian
-
-    def _measurement_update(self, measurement: SensorMeasurement) -> None:
-        values = np.concatenate(
-            (measurement.physical_state, measurement.actuator_state)
+    def _measurement_update(self, measurement: SensorMeasurement3D) -> None:
+        phys_t = measurement.physical_sample_time_s
+        act_t = measurement.actuator_sample_time_s
+        # Logical channel timestamps (15):
+        # 0..2: pos xyz, 3..5: vel xyz, 6: attitude, 7..9: gyro xyz,
+        # 10: thrust, 11..12: gimbal 1..2, 13..14: gimbal rate 1..2
+        channel_times = np.array(
+            [
+                phys_t[0], phys_t[1], phys_t[2],
+                phys_t[3], phys_t[4], phys_t[5],
+                phys_t[6],
+                phys_t[10], phys_t[11], phys_t[12],
+                act_t[0], act_t[1], act_t[2], act_t[3], act_t[4],
+            ],
+            dtype=float,
         )
-        sample_times = np.concatenate(
-            (
-                measurement.physical_sample_time_s,
-                measurement.actuator_sample_time_s,
-            )
-        )
-        measurement_ages = np.maximum(self.time_s - sample_times, 0.0)
-        values = values.copy()
-        values[0:2] += self.state[2:4] * measurement_ages[0:2]
-        values[4] += self.state[5] * measurement_ages[4]
-        values[7] += self.state[8] * measurement_ages[7]
-        new_indices = np.flatnonzero(
-            sample_times > self._last_measurement_times + 1e-12
-        )
-        if new_indices.size == 0:
+        new_mask = channel_times > self._last_channel_times + 1e-12
+        if not np.any(new_mask):
             return
 
-        observation = np.zeros((new_indices.size, 10), dtype=float)
-        variances = np.empty(new_indices.size, dtype=float)
-        sensor = self.simulation_config.sensor_config
-        for row, index in enumerate(new_indices):
-            if index < 5:
-                observation[row, index] = 1.0
-            elif index == 5:
-                observation[row, 5] = 1.0
-                observation[row, 9] = 1.0
-            else:
-                observation[row, index] = 1.0
-            variances[row] = self._measurement_variance(int(index), sensor)
-            age_s = measurement_ages[index]
-            if index < 2:
-                variances[row] += age_s**2 * self.covariance[index + 2, index + 2]
-            elif index == 4:
-                variances[row] += age_s**2 * self.covariance[5, 5]
-            elif index == 7:
-                variances[row] += age_s**2 * self.covariance[8, 8]
+        ages = np.maximum(self.time_s - channel_times, 0.0)
+        sensor = self.sensor_config
 
-        prediction = observation @ self.state
-        residual = values[new_indices] - prediction
-        for row, index in enumerate(new_indices):
-            if index == 4:
-                residual[row] = (
-                    residual[row] + np.pi
-                ) % (2.0 * np.pi) - np.pi
-        noise = np.diag(np.maximum(variances, 1e-12))
-        innovation_covariance = (
-            observation @ self.covariance @ observation.T + noise
+        rows: list[NDArray[np.float64]] = []
+        residuals: list[float] = []
+        variances: list[float] = []
+
+        # Position (error indices 0..2)
+        for axis in range(3):
+            if not new_mask[axis]:
+                continue
+            age = float(ages[axis])
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[axis] = 1.0
+            rows.append(row)
+            compensated = float(measurement.physical_state[axis]) + float(
+                self.physical_state[3 + axis]
+            ) * age
+            residuals.append(compensated - float(self.physical_state[axis]))
+            var = (
+                sensor.position_noise_std_m[axis] ** 2
+                + sensor.position_resolution_m[axis] ** 2 / 12.0
+                + (age**2) * float(self.covariance[3 + axis, 3 + axis])
+            )
+            variances.append(var)
+
+        # Velocity (error indices 3..5)
+        for axis in range(3):
+            if not new_mask[3 + axis]:
+                continue
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[3 + axis] = 1.0
+            rows.append(row)
+            residuals.append(
+                float(measurement.physical_state[3 + axis])
+                - float(self.physical_state[3 + axis])
+            )
+            var = (
+                sensor.velocity_noise_std_m_s[axis] ** 2
+                + sensor.velocity_resolution_m_s[axis] ** 2 / 12.0
+            )
+            variances.append(var)
+
+        # Attitude (error indices 6..8)
+        if new_mask[6]:
+            att_error = quaternion_error_rotation_vector(
+                measurement.physical_state[6:10], self.physical_state[6:10]
+            )
+            for axis in range(3):
+                row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+                row[6 + axis] = 1.0
+                rows.append(row)
+                residuals.append(float(att_error[axis]))
+                var = (
+                    sensor.attitude_noise_std_rad[axis] ** 2
+                    + sensor.attitude_resolution_rad[axis] ** 2 / 12.0
+                )
+                variances.append(var)
+
+        # Gyro (error indices 9..11 + bias 17..19)
+        for axis in range(3):
+            if not new_mask[7 + axis]:
+                continue
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[9 + axis] = 1.0
+            row[17 + axis] = 1.0
+            rows.append(row)
+            predicted_gyro = float(self.physical_state[10 + axis]) + float(
+                self.gyro_bias[axis]
+            )
+            residuals.append(
+                float(measurement.physical_state[10 + axis]) - predicted_gyro
+            )
+            variances.append(float(sensor.gyro_noise_std_rad_s[axis] ** 2))
+
+        # Thrust encoder (error index 12)
+        if new_mask[10]:
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[12] = 1.0
+            rows.append(row)
+            residuals.append(
+                float(measurement.actuator_state[0]) - float(self.actuator_state[0])
+            )
+            variances.append(
+                float(
+                    sensor.thrust_encoder_noise_std_n**2
+                    + sensor.thrust_encoder_resolution_n**2 / 12.0
+                )
+            )
+
+        # Gimbal angle encoders (error indices 13..14)
+        for axis in range(2):
+            if not new_mask[11 + axis]:
+                continue
+            age = float(ages[11 + axis])
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[13 + axis] = 1.0
+            rows.append(row)
+            compensated = float(measurement.actuator_state[1 + axis]) + float(
+                self.actuator_state[3 + axis]
+            ) * age
+            residuals.append(compensated - float(self.actuator_state[1 + axis]))
+            variances.append(
+                float(
+                    sensor.gimbal_encoder_noise_std_rad[axis] ** 2
+                    + sensor.gimbal_encoder_resolution_rad[axis] ** 2 / 12.0
+                    + (age**2) * float(self.covariance[15 + axis, 15 + axis])
+                )
+            )
+
+        # Gimbal rate encoders (error indices 15..16)
+        for axis in range(2):
+            if not new_mask[13 + axis]:
+                continue
+            row = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+            row[15 + axis] = 1.0
+            rows.append(row)
+            residuals.append(
+                float(measurement.actuator_state[3 + axis])
+                - float(self.actuator_state[3 + axis])
+            )
+            variances.append(
+                float(sensor.gimbal_rate_encoder_noise_std_rad_s[axis] ** 2)
+            )
+
+        observation = np.vstack(rows)
+        residual_vec = np.asarray(residuals, dtype=float)
+        noise = np.diag(np.maximum(np.asarray(variances, dtype=float), 1e-12))
+        innovation_cov = observation @ self.covariance @ observation.T + noise
+        gain = np.linalg.solve(innovation_cov, observation @ self.covariance).T
+        delta = gain @ residual_vec
+
+        self.physical_state[:6] += delta[:6]
+        self.physical_state[6:10] = normalize_quaternion(
+            quaternion_multiply(
+                self.physical_state[6:10],
+                _rotation_vector_to_quaternion(delta[6:9]),
+            )
         )
-        gain = np.linalg.solve(
-            innovation_covariance,
-            observation @ self.covariance,
-        ).T
-        self.state += gain @ residual
-        identity = np.eye(10)
+        self.physical_state[10:13] += delta[9:12]
+        self.actuator_state = constrain_actuator_state_3d(
+            self.actuator_state + delta[12:17], self.actuator_parameters
+        )
+        self.gyro_bias += delta[17:20]
+
+        identity = np.eye(_ERROR_DIMENSION_3D)
         remainder = identity - gain @ observation
         self.covariance = (
-            remainder @ self.covariance @ remainder.T
-            + gain @ noise @ gain.T
+            remainder @ self.covariance @ remainder.T + gain @ noise @ gain.T
         )
         self.covariance = 0.5 * (self.covariance + self.covariance.T)
-        self._last_measurement_times[new_indices] = sample_times[new_indices]
-
-    @staticmethod
-    def _measurement_variance(index: int, sensor) -> float:
-        if index < 2:
-            noise = sensor.position_noise_std_m[index]
-            resolution = sensor.position_resolution_m[index]
-        elif index < 4:
-            component = index - 2
-            noise = sensor.velocity_noise_std_m_s[component]
-            resolution = sensor.velocity_resolution_m_s[component]
-        elif index == 4:
-            noise = sensor.attitude_noise_std_rad
-            resolution = sensor.attitude_resolution_rad
-        elif index == 5:
-            noise = sensor.gyro_noise_std_rad_s
-            resolution = 0.0
-        elif index == 6:
-            noise = sensor.thrust_encoder_noise_std_n
-            resolution = sensor.thrust_encoder_resolution_n
-        elif index == 7:
-            noise = sensor.gimbal_encoder_noise_std_rad
-            resolution = sensor.gimbal_encoder_resolution_rad
-        else:
-            noise = sensor.gimbal_rate_encoder_noise_std_rad_s
-            resolution = 0.0
-        return float(noise**2 + resolution**2 / 12.0)
+        self._last_channel_times[new_mask] = channel_times[new_mask]
