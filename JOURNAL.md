@@ -3,29 +3,93 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "5 Hours"
+total_time: "10 Hours"
 ---
 
-## December 1, 2026: <2d Simulator!>
+## December 1, 2026: 2d Simulator!
 
 With nothing more than a crazy idea, I wanted to verify the project first in simulation. I decided to go down the path of Python, and working with Codex, I was able to get the first version of the simulator working. Version one helped me visualize thrust on a solid body, but no control was implemented yet.
 
-![initial spin](/journal-assets/dec-one/media1.gif)
+![](https://fabricate.hackclub-assets.com/3c80e43a683bd315f308d0dd999aa8f50b92f2d23c27e0dd42e1515e310e5622/image-gif/media1.gif)
 
 Of course, a solid body tumbling through space isn't particularly any use for a drone, and before moving onto this next step, we have to understand the *state* of the drone.
 
 In 2d, there is 6 main variables we need to keep track of: [x, vx, z, vz, θ, ω]. Using these 6 states, we can effectively understand exactly how the 2d object is traveling in space. The ultimate goal for this drone is to reach, and maintain, a specific state: [0, 0, 0.5, 0, 0, 0]. To move from one state to the next, we will use our gimballing thrust source! Of course, it's not as simple as a-to-b, because our states are coupled together. Want to move one meter along the x-axis? Gimballing thrust to get there will also cause a rotation. Need to rotate back? well, now you're moving backwards along the x-axis. To solve this, we start controling with something called **LQR**. Here's a demo of that:
 
-![initial lqr](/journal-assets/dec-one/media2.gif)
+![](https://fabricate.hackclub-assets.com/bb406f41a6de035482d857ed11f1c0399371a420321574f4f67d91712b765d6a/image-gif/media2.gif)
 
 And there we go! Now, we're able to track from state to state, to eventually reach [0, 0, 0, 0, 0, 0], in this case. Of course, we're going pretty slow, and thats in an ideal simulation with no sensor noise. In these kinds of systems, an LQR, or Linear Quadratic Regulator, does a great job. It's able to find a linear relationship between your state variables, and output a control command to our thrust vector (a gimballing propellor, in this case!). In real life, *with* sensor noise, gimbal and propellor delays, and system model imperfections, that relationship isn't going to be linear anymore. As such, we adopt a different approach, NMPC control (Nonlinear Model Predictive Control):
 
-![initial nmpc](/journal-assets/dec-one/media3.gif)
+![](https://fabricate.hackclub-assets.com/e2322c3f8e29579dd9a65eac28f5cf2244bdad0710334a173f1e34ea00f2383f/image-gif/media3.gif)
 
 As you can see here, we never reach our setpoint of [0, 0, 0, 0, 0, 0]. That's because a badly tuned NMPC can often be worse than a linear approximation. The main method of tuning an NMPC is with state weights. We weight how important it is for certain variables of our state to reach the reference state [0, 0, .5, 0, 0, 0]. By weighting our X and Z axes a little higher, and starting from ground, we get a much more accurate 2d simulator:
 
-![grounded nmpc](/journal-assets/dec-one/media4.gif)
+![](https://fabricate.hackclub-assets.com/220ad5f493314e0ae108bfe1e066c801bf4a52a4ff580805c31a7adfc51bca11/image-gif/media4.gif)
 
 With that, our 2d simulator is about maxxed out! Time to move onto 3D next time :)
+
+**Total time spent: 5h**
+
+## December 2, 2026: Upgrading to 3D Sim
+
+In the last entry, we learned about LQR and NMPC as methods to control our thrust vectoring and stabilize our drone. Expanding on that, there is a main pro and con about each:
+**LQR**:
+
+- Pro: Faster compute for a relatively accurate control loop.
+- Con: Loses accuracy with sensor noise, actuation delays, and model inconsistiencies that are bound to come up in real life.
+
+**NMPC**
+
+- Pro: Amazing at modeling the nonlinear relationship that relates state variables in our drone.
+- Con: Takes much longer to compute a solution to move from target to reference state.
+
+In our 2d model, we had 6 state variables: [x, vx, z, vz, θ, ω]
+Now, in 3d, we have a lot more: [x, vx, y, vy, z, vz, φ, p, θ, q, ψ, r]
+<small>(where p, q, and r are angular velocities of roll, pitch, and yaw)</small>
+
+This further increases compute for NMPC and LQR, but makes NMPC take especially more time for compute.
+
+Luckily, we can split our control loop into two main sections:
+
+1. **Reaching Target State:** This is the control that will bring our drone from the ground to a hover. It will require more precise control and larger movement of the drone through space.
+2. **Maintaining Target State:** This is the period of control that prevents our drone from falling out of a hover. In this phase, the drone will experience less movement, as its only job now is to stay stable.
+
+I don't know about you, but this looks like a nice situation where we can use both control types, NMPC to precompute a maneuver to target state, and LQR in real time to hover:
+
+![](/journal-assets/dec-two/media1.gif)
+
+Well, that didn't exactly go to plan. NMPC never transitioned to LQR, and that's because we never got close enough to reference state. In software, to initiate the switch, the drone needs to reach within 5 centimeters of the reference state in all axes, and looking at the graph below,
+
+![](/journal-assets/dec-two/12-2-media2-3drun-one-analysis.png)
+
+We can clearly see that by the end of the simulation, x is sagging below its reference at 0 by quite a bit. Tuning our NMPC can fix this up.
+
+```python
+position: tuple[float, float, float] = (20.0, 20.0, 30.0)
+velocity: tuple[float, float, float] = (6.0, 6.0, 10.0) 
+```
+
+to:
+
+```python
+position: tuple[float, float, float] = (100.0, 100.0, 200.0)
+velocity: tuple[float, float, float] = (15.0, 15.0, 20.0)
+```
+
+Makes our controller a lot more aggressive, and allows us to reach the reference state much more easily. Let's take a look and see how it worked out:
+
+![](/journal-assets/dec-two/media3.gif)
+
+Well... that didn't look great. NMPC reached setpoint and successfully transitioned to LQR, but as soon as that transition happened, we lost control completely. Looking at the graph, this is confirmed:
+
+![](/journal-assets/dec-two/12-2-media4-3drun-two-analysis.png)
+
+<small>Blue shading represents NMPC, Orange shading represents LQR. Notice everything goes out of whack during LQR</small>
+
+Looks like there is some more code to tune.
+
+if you want to learn more about LQR or NMPC, take a look at these links! I thought they were pretty good.
+- **LQR**: [https://makeitworklab.com/linear-quadratic-regulator-lqr-explained/](https://makeitworklab.com/linear-quadratic-regulator-lqr-explained/)
+- **NMPC**: [https://www.bohrium.com/en/sciencepedia/feynman/keyword/nonlinear_mpc](https://www.bohrium.com/en/sciencepedia/feynman/keyword/nonlinear_mpc)
 
 **Total time spent: 5h**
