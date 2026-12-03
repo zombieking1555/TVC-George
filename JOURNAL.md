@@ -93,3 +93,14 @@ if you want to learn more about LQR or NMPC, take a look at these links! I thoug
 - **NMPC**: [https://www.bohrium.com/en/sciencepedia/feynman/keyword/nonlinear_mpc](https://www.bohrium.com/en/sciencepedia/feynman/keyword/nonlinear_mpc)
 
 **Total time spent: 5h**
+
+
+<!-- 
+https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics
+
+https://www.amazon.com/dp/B07D7SYPMK?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80195839595022&hvbmt=be&hvlocint=&hvdev=c&hvocijid=2404447492833979234-B07D7SYPMK-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4583795316056228&channelId=69&ref_=asc_df_B07D7SYPMK&plpRedirect=mhFallback
+
+https://www.amazon.com/dp/B07CQPLC3T?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80470717338853&hvbmt=be&hvlocint=&hvdev=c&hvocijid=16748267438114316166-B07CQPLC3T-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4584070201656722&channelId=69&ref_=asc_df_B07CQPLC3T&plpRedirect=mhFallback
+
+https://manuals.plus/asin/B07Q6JPJQW
+ -->
