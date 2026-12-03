@@ -56,11 +56,11 @@ Luckily, we can split our control loop into two main sections:
 
 I don't know about you, but this looks like a nice situation where we can use both control types, NMPC to precompute a maneuver to target state, and LQR in real time to hover:
 
-![](/journal-assets/dec-two/media1.gif)
+![](https://fabricate.hackclub-assets.com/987e98ac6a97808574bb5dbc60b8a691834837dcaecdb011dbd5ba2dafdd6edb/image-gif/media1.gif)
 
 Well, that didn't exactly go to plan. NMPC never transitioned to LQR, and that's because we never got close enough to reference state. In software, to initiate the switch, the drone needs to reach within 5 centimeters of the reference state in all axes, and looking at the graph below,
 
-![](/journal-assets/dec-two/12-2-media2-3drun-one-analysis.png)
+![](https://fabricate.hackclub-assets.com/d117ed7ef21eb46833d6e4845ffb83da634f5e043181b8071306784341a17697/image-png/12-2-media2-3drun-one-analysis.png)
 
 We can clearly see that by the end of the simulation, x is sagging below its reference at 0 by quite a bit. Tuning our NMPC can fix this up.
 
@@ -78,11 +78,11 @@ velocity: tuple[float, float, float] = (15.0, 15.0, 20.0)
 
 Makes our controller a lot more aggressive, and allows us to reach the reference state much more easily. Let's take a look and see how it worked out:
 
-![](/journal-assets/dec-two/media3.gif)
+![](https://fabricate.hackclub-assets.com/0491b765a880e8c2ff719634012a453470eb51a13ad8b687b756033d6ea4feae/image-gif/media3.gif)
 
 Well... that didn't look great. NMPC reached setpoint and successfully transitioned to LQR, but as soon as that transition happened, we lost control completely. Looking at the graph, this is confirmed:
 
-![](/journal-assets/dec-two/12-2-media4-3drun-two-analysis.png)
+![](https://fabricate.hackclub-assets.com/1d8dc4d501208c48b9735e8133a61f9b461cf5cc42adc9a11344e1fc66c268d7/image-png/12-2-media4-3drun-two-analysis.png)
 
 <small>Blue shading represents NMPC, Orange shading represents LQR. Notice everything goes out of whack during LQR</small>
 
