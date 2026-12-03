@@ -14,7 +14,11 @@ from tvc_drone.physics.actuators import (
     evaluate_actuator_dynamics_3d,
     normalize_actuator_state_3d,
 )
-from tvc_drone.physics.attitude import normalize_quaternion, quaternion_error_rotation_vector
+from tvc_drone.physics.attitude import (
+    normalize_quaternion,
+    quaternion_error_rotation_vector,
+    quaternion_to_rotation_matrix,
+)
 from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
 from tvc_drone.sim.references_3d import ReferenceState3D
 
@@ -26,15 +30,15 @@ _AUGMENTED_STATE_DIMENSION_3D = 18
 class NMPCWeights3D:
     """Non-negative weights for tracking and regularizing a 3D control horizon."""
 
-    position: tuple[float, float, float] = (200.0, 200.0, 200.0)
-    velocity: tuple[float, float, float] = (40.0, 40.0, 60.0)
-    attitude: tuple[float, float, float] = (20.0, 20.0, 0.0)
+    position: tuple[float, float, float] = (300.0, 300.0, 300.0)
+    velocity: tuple[float, float, float] = (50.0, 50.0, 70.0)
+    attitude: tuple[float, float, float] = (8.0, 8.0, 0.0)
     angular_velocity: tuple[float, float, float] = (4.0, 4.0, 0.0)
     actuator: tuple[float, float, float] = (0.2, 0.5, 0.5)
     actuator_rate: tuple[float, float] = (0.1, 0.1)
-    command: tuple[float, float, float] = (0.1, 0.2, 0.2)
+    command: tuple[float, float, float] = (0.05, 0.1, 0.1)
     command_delta: tuple[float, float, float] = (0.1, 0.5, 0.5)
-    terminal_multiplier: float = 5.0
+    terminal_multiplier: float = 8.0
 
     def __post_init__(self) -> None:
         for name, value in (
@@ -83,11 +87,13 @@ class NMPCConfig3D:
     """Horizon, solver, and weight settings for 3D NMPC."""
 
     control_period_s: float = 0.05
-    horizon_steps: int = 6
+    horizon_steps: int = 12
     control_hold_steps: int = 2
-    max_iterations: int = 8
-    solver_ftol: float = 2e-3
-    solver_maxls: int = 8
+    max_iterations: int = 20
+    solver_ftol: float = 1e-5
+    solver_maxls: int = 15
+    integral_position_gain: tuple[float, float, float] = (0.3, 0.3, 0.3)
+    integral_position_limit_m_s: tuple[float, float, float] = (1.0, 1.0, 1.0)
     weights: NMPCWeights3D = NMPCWeights3D()
 
     def __post_init__(self) -> None:
@@ -103,6 +109,25 @@ class NMPCConfig3D:
             raise ValueError("solver_ftol must be finite and positive.")
         if self.solver_maxls < 1:
             raise ValueError("solver_maxls must be positive.")
+        for name, value, allow_zero in (
+            ("integral_position_gain", self.integral_position_gain, True),
+            ("integral_position_limit_m_s", self.integral_position_limit_m_s, False),
+        ):
+            vector = np.asarray(value, dtype=float)
+            if (
+                vector.shape != (3,)
+                or not np.all(np.isfinite(vector))
+                or np.any(vector < 0.0 if allow_zero else vector <= 0.0)
+            ):
+                qualification = "non-negative" if allow_zero else "positive"
+                raise ValueError(
+                    f"{name} must contain three finite {qualification} values."
+                )
+            object.__setattr__(
+                self, name, tuple(float(component) for component in vector)
+            )
+        if not isinstance(self.weights, NMPCWeights3D):
+            raise ValueError("weights must be an NMPCWeights3D.")
 
 
 class NonlinearMPCController3D:
@@ -124,13 +149,33 @@ class NonlinearMPCController3D:
         actuator_equilibrium_state: ArrayLike,
         equilibrium_command: ArrayLike,
         *,
-        control_period_s: float = 0.05,
-        horizon_steps: int = 6,
-        control_hold_steps: int = 2,
-        max_iterations: int = 8,
-        weights: NMPCWeights3D = NMPCWeights3D(),
+        config: NMPCConfig3D | None = None,
+        control_period_s: float | None = None,
+        horizon_steps: int | None = None,
+        control_hold_steps: int | None = None,
+        max_iterations: int | None = None,
+        weights: NMPCWeights3D | None = None,
         gravity_m_s2: float = 9.81,
     ) -> None:
+        config = NMPCConfig3D() if config is None else config
+        if not isinstance(config, NMPCConfig3D):
+            raise ValueError("config must be an NMPCConfig3D.")
+        control_period_s = (
+            config.control_period_s if control_period_s is None else control_period_s
+        )
+        horizon_steps = config.horizon_steps if horizon_steps is None else horizon_steps
+        control_hold_steps = (
+            config.control_hold_steps
+            if control_hold_steps is None
+            else control_hold_steps
+        )
+        max_iterations = (
+            config.max_iterations if max_iterations is None else max_iterations
+        )
+        weights = config.weights if weights is None else weights
+        if not isinstance(weights, NMPCWeights3D):
+            raise ValueError("weights must be an NMPCWeights3D.")
+
         self.vehicle_parameters = vehicle
         self.actuator_parameters = actuator_parameters
         self.equilibrium_state = np.asarray(equilibrium_state, dtype=float).copy()
@@ -174,6 +219,8 @@ class NonlinearMPCController3D:
         self._set_control_grid(0)
         self.max_iterations = int(max_iterations)
         self.weights = weights
+        self._solver_ftol = config.solver_ftol
+        self._solver_maxls = config.solver_maxls
         self.lower_input = np.array(
             [
                 actuator_parameters.minimum_thrust_n,
@@ -266,6 +313,13 @@ class NonlinearMPCController3D:
         )
         self._inverse_inertia = np.linalg.inv(self._inertia_tensor)
         self._previous_command = self.equilibrium_command.copy()
+        self._integral_position_error = np.zeros(3, dtype=float)
+        self._integral_position_gain = np.asarray(
+            config.integral_position_gain, dtype=float
+        )
+        self._integral_position_limit = np.asarray(
+            config.integral_position_limit_m_s, dtype=float
+        )
         self._warm_start = np.tile(
             self.equilibrium_command, (self.control_knots, 1)
         )
@@ -282,6 +336,64 @@ class NonlinearMPCController3D:
     def previous_command(self) -> NDArray[np.float64]:
         """Return the last issued target command for actuator-rate estimation."""
         return self._previous_command.copy()
+
+    def apply_integral_trim(
+        self,
+        command: ArrayLike,
+        physical_state: ArrayLike,
+        reference_state: ArrayLike | ReferenceState3D,
+        elapsed_s: float,
+    ) -> NDArray[np.float64]:
+        """Accumulate position error and compensate it as a bounded force trim."""
+        target = np.asarray(command, dtype=float)
+        state = np.asarray(physical_state, dtype=float)
+        if target.shape != (3,) or not np.all(np.isfinite(target)):
+            raise ValueError("command must contain three finite values.")
+        if state.shape != (_PHYSICAL_STATE_DIMENSION_3D,) or not np.all(
+            np.isfinite(state)
+        ):
+            raise ValueError("physical_state must contain thirteen finite values.")
+        if not np.isfinite(elapsed_s) or elapsed_s < 0.0:
+            raise ValueError("elapsed_s must be finite and non-negative.")
+        state = state.copy()
+        state[6:10] = normalize_quaternion(state[6:10])
+        reference = self._prepare_reference(reference_state)[0]
+        position_error = state[:3] - reference[:3]
+        self._integral_position_error = np.clip(
+            self._integral_position_error + position_error * elapsed_s,
+            -self._integral_position_limit,
+            self._integral_position_limit,
+        )
+        correction_world_m_s2 = (
+            -self._integral_position_gain * self._integral_position_error
+        )
+        correction_body_n = (
+            self.vehicle_parameters.mass_kg
+            * quaternion_to_rotation_matrix(state[6:10]).T
+            @ correction_world_m_s2
+        )
+
+        thrust, alpha, beta = target
+        force_body_n = np.array(
+            [
+                thrust * np.sin(alpha) * np.cos(beta),
+                -thrust * np.sin(beta),
+                thrust * np.cos(alpha) * np.cos(beta),
+            ]
+        )
+        trimmed_force = force_body_n + correction_body_n
+        trimmed_thrust = float(np.linalg.norm(trimmed_force))
+        if trimmed_thrust <= 1e-12:
+            return np.clip(target, self.lower_input, self.upper_input)
+        trimmed = np.array(
+            [
+                trimmed_thrust,
+                np.arctan2(trimmed_force[0], trimmed_force[2]),
+                np.arcsin(np.clip(-trimmed_force[1] / trimmed_thrust, -1.0, 1.0)),
+            ],
+            dtype=float,
+        )
+        return np.clip(trimmed, self.lower_input, self.upper_input)
 
     def _dynamics(
         self, augmented_state: NDArray[np.float64], command: NDArray[np.float64]
@@ -351,25 +463,10 @@ class NonlinearMPCController3D:
         """Evaluate the same 3D plant and actuator equations for a batch."""
         physical = augmented_states[:, :_PHYSICAL_STATE_DIMENSION_3D]
         actuator_state = augmented_states[:, _PHYSICAL_STATE_DIMENSION_3D:]
-        projected = np.vstack(
-            [
-                constrain_actuator_state_3d(value, self.actuator_parameters)
-                for value in actuator_state
-            ]
+        projected = self._constrain_actuator_batch(actuator_state)
+        actual, actuator_derivative = self._actuator_dynamics_batch(
+            projected, commands
         )
-        actual = np.empty((projected.shape[0], 3), dtype=float)
-        actuator_derivative = np.empty_like(actuator_state)
-        for index, (actuator_value, command) in enumerate(
-            zip(projected, commands)
-        ):
-            evaluation = evaluate_actuator_dynamics_3d(
-                actuator_value,
-                command,
-                self.actuator_parameters,
-                apply_command_imperfections=False,
-            )
-            actual[index] = evaluation.actual_control
-            actuator_derivative[index] = evaluation.state_derivative
 
         quaternion = physical[:, 6:10]
         quaternion = quaternion / np.linalg.norm(
@@ -431,6 +528,125 @@ class NonlinearMPCController3D:
             )
         )
 
+    def _constrain_actuator_batch(
+        self, actuator_states: NDArray[np.float64]
+    ) -> NDArray[np.float64]:
+        config = self.actuator_parameters
+        projected = actuator_states.copy()
+        projected[:, 0] = np.clip(
+            projected[:, 0], config.minimum_thrust_n, config.maximum_thrust_n
+        )
+        lower = np.asarray(config.minimum_gimbal_angle_rad, dtype=float)
+        upper = np.asarray(config.maximum_gimbal_angle_rad, dtype=float)
+        maximum_rates = np.asarray(
+            config.maximum_gimbal_angular_velocity_rad_s, dtype=float
+        )
+        projected[:, 1:3] = np.clip(projected[:, 1:3], lower, upper)
+        projected[:, 3:5] = np.clip(
+            projected[:, 3:5], -maximum_rates, maximum_rates
+        )
+        at_stop = (
+            ((projected[:, 1:3] <= lower) & (projected[:, 3:5] < 0.0))
+            | ((projected[:, 1:3] >= upper) & (projected[:, 3:5] > 0.0))
+        )
+        projected[:, 3:5] = np.where(at_stop, 0.0, projected[:, 3:5])
+        return projected
+
+    def _actuator_dynamics_batch(
+        self,
+        actuator_states: NDArray[np.float64],
+        commands: NDArray[np.float64],
+    ) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+        config = self.actuator_parameters
+        lower = np.asarray(config.minimum_gimbal_angle_rad, dtype=float)
+        upper = np.asarray(config.maximum_gimbal_angle_rad, dtype=float)
+        maximum_rates = np.asarray(
+            config.maximum_gimbal_angular_velocity_rad_s, dtype=float
+        )
+        target = commands.copy()
+        target[:, 0] = np.clip(
+            target[:, 0], config.minimum_thrust_n, config.maximum_thrust_n
+        )
+        target[:, 1:3] = np.clip(target[:, 1:3], lower, upper)
+
+        actual = actuator_states[:, :3].copy()
+        rates = np.clip(
+            actuator_states[:, 3:5], -maximum_rates, maximum_rates
+        )
+        at_stop = (
+            ((actual[:, 1:3] <= lower) & (rates < 0.0))
+            | ((actual[:, 1:3] >= upper) & (rates > 0.0))
+        )
+        rates = np.where(at_stop, 0.0, rates)
+
+        errors = target[:, 1:3] - actual[:, 1:3]
+        lags = np.asarray(config.gimbal_response_lag_s, dtype=float)
+        acceleration_limits = np.asarray(
+            config.maximum_gimbal_angular_acceleration_rad_s2, dtype=float
+        )
+        direction = np.sign(errors)
+        requested_rates = np.clip(
+            errors / lags, -maximum_rates, maximum_rates
+        )
+        finite_limits = np.isfinite(acceleration_limits)
+        stopping_speed = np.sqrt(
+            2.0 * np.where(finite_limits, acceleration_limits, 0.0)
+            * np.abs(errors)
+        )
+        requested_rates = np.where(
+            finite_limits,
+            np.clip(requested_rates, -stopping_speed, stopping_speed),
+            requested_rates,
+        )
+        tracking_acceleration = (requested_rates - rates) / lags
+        safe_acceleration_limits = np.where(
+            finite_limits, acceleration_limits, 1.0
+        )
+        lag_stopping_speed = (
+            np.sqrt(
+                (safe_acceleration_limits * lags) ** 2
+                + 2.0 * safe_acceleration_limits * np.abs(errors)
+            )
+            - safe_acceleration_limits * lags
+        )
+        velocity_toward_target = rates * direction
+        brake_blend = np.clip(
+            (
+                velocity_toward_target - lag_stopping_speed
+            )
+            / np.maximum(0.25 * safe_acceleration_limits * lags, 1e-12),
+            0.0,
+            1.0,
+        )
+        finite_acceleration = (
+            (1.0 - brake_blend) * tracking_acceleration
+            - brake_blend * direction * safe_acceleration_limits
+        )
+        acceleration = np.where(
+            finite_limits, finite_acceleration, tracking_acceleration
+        )
+        acceleration = np.clip(
+            acceleration, -acceleration_limits, acceleration_limits
+        )
+        at_travel_stop = (
+            ((actual[:, 1:3] <= lower) & (acceleration < 0.0))
+            | ((actual[:, 1:3] >= upper) & (acceleration > 0.0))
+        )
+        acceleration = np.where(at_travel_stop, 0.0, acceleration)
+        at_rate_limit = np.abs(rates) >= maximum_rates
+        acceleration = np.where(
+            at_rate_limit & (rates * acceleration > 0.0), 0.0, acceleration
+        )
+
+        derivative = np.column_stack(
+            (
+                (target[:, 0] - actual[:, 0]) / config.thrust_response_lag_s,
+                rates,
+                acceleration,
+            )
+        )
+        return actual, derivative
+
     def _rk4_step_batch(
         self,
         augmented_states: NDArray[np.float64],
@@ -439,28 +655,13 @@ class NonlinearMPCController3D:
         step = self.control_period_s
         k1 = self._dynamics_batch(augmented_states, commands)
         stage = augmented_states + 0.5 * step * k1
-        stage[:, 13:] = np.vstack(
-            [
-                constrain_actuator_state_3d(value, self.actuator_parameters)
-                for value in stage[:, 13:]
-            ]
-        )
+        stage[:, 13:] = self._constrain_actuator_batch(stage[:, 13:])
         k2 = self._dynamics_batch(stage, commands)
         stage = augmented_states + 0.5 * step * k2
-        stage[:, 13:] = np.vstack(
-            [
-                constrain_actuator_state_3d(value, self.actuator_parameters)
-                for value in stage[:, 13:]
-            ]
-        )
+        stage[:, 13:] = self._constrain_actuator_batch(stage[:, 13:])
         k3 = self._dynamics_batch(stage, commands)
         stage = augmented_states + step * k3
-        stage[:, 13:] = np.vstack(
-            [
-                constrain_actuator_state_3d(value, self.actuator_parameters)
-                for value in stage[:, 13:]
-            ]
-        )
+        stage[:, 13:] = self._constrain_actuator_batch(stage[:, 13:])
         k4 = self._dynamics_batch(stage, commands)
         result = augmented_states + step * (
             k1 + 2.0 * k2 + 2.0 * k3 + k4
@@ -468,12 +669,7 @@ class NonlinearMPCController3D:
         result[:, 6:10] /= np.linalg.norm(
             result[:, 6:10], axis=1, keepdims=True
         )
-        result[:, 13:] = np.vstack(
-            [
-                constrain_actuator_state_3d(value, self.actuator_parameters)
-                for value in result[:, 13:]
-            ]
-        )
+        result[:, 13:] = self._constrain_actuator_batch(result[:, 13:])
         return result
 
     @staticmethod
@@ -779,6 +975,7 @@ class NonlinearMPCController3D:
             candidate_inputs = np.repeat(
                 initial[np.newaxis, :], coordinate_count + 1, axis=0
             )
+            flat_lower = np.tile(self.lower_input, self.control_knots)
             flat_upper = np.tile(self.upper_input, self.control_knots)
 
             def objective_with_gradient(
@@ -786,8 +983,11 @@ class NonlinearMPCController3D:
             ) -> tuple[float, NDArray[np.float64]]:
                 candidate_inputs[:] = flat
                 steps = 1e-6 * np.maximum(1.0, np.abs(flat))
+                forward_steps = np.minimum(steps, flat_upper - flat)
+                backward_steps = np.minimum(steps, flat - flat_lower)
+                use_forward = forward_steps >= backward_steps
                 directions = np.where(
-                    flat + steps <= flat_upper, steps, -steps
+                    use_forward, forward_steps, -backward_steps
                 )
                 coordinates = np.arange(coordinate_count)
                 candidate_inputs[1 + coordinates, coordinates] += directions
@@ -808,7 +1008,11 @@ class NonlinearMPCController3D:
                 method="L-BFGS-B",
                 bounds=bounds,
                 jac=True,
-                options={"maxiter": self.max_iterations, "ftol": 2e-3, "maxls": 8},
+                options={
+                    "maxiter": self.max_iterations,
+                    "ftol": self._solver_ftol,
+                    "maxls": self._solver_maxls,
+                },
             )
             optimization_success = bool(result.success)
             optimization_message = str(result.message)
@@ -841,7 +1045,12 @@ class NonlinearMPCController3D:
         self.optimization_successes += int(optimization_success)
 
         optimized = np.clip(optimized, self.lower_input, self.upper_input)
-        output = optimized[0].copy()
+        output = self.apply_integral_trim(
+            optimized[0],
+            state,
+            reference,
+            self.control_period_s,
+        )
         expanded = self._expand_control_knots(optimized)
         shifted = np.concatenate((expanded[1:], expanded[-1:]), axis=0)
         next_phase = (self._control_phase + 1) % self.control_hold_steps

@@ -2,4 +2,4 @@
 __pycache__/
 *.py[cod]
 tests/__pycache__/
-simulation_data/*.csv
+**/simulation_data/*.csv

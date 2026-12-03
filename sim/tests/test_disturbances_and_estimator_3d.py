@@ -60,6 +60,59 @@ class Disturbances3DTests(unittest.TestCase):
 
 
 class Estimator3DTests(unittest.TestCase):
+    def test_ekf_estimates_accelerometer_bias_with_latency(self) -> None:
+        vehicle = VehicleParameters3D()
+        actuators = ActuatorParameters3D()
+        sensor_config = SensorConfig3D(
+            accelerometer_noise_std_m_s2=(0.02, 0.02, 0.02),
+            accelerometer_bias_m_s2=(0.12, -0.08, 0.10),
+            accelerometer_resolution_m_s2=(0.01, 0.01, 0.01),
+            accelerometer_update_frequency_hz=100.0,
+            accelerometer_latency_s=0.02,
+            gyro_noise_std_rad_s=(0.002, 0.002, 0.002),
+            position_noise_std_m=(0.01, 0.01, 0.01),
+            velocity_noise_std_m_s=(0.01, 0.01, 0.01),
+            attitude_noise_std_rad=(np.deg2rad(0.1),) * 3,
+            random_seed=19,
+        )
+        sensors = SensorSuite3D(sensor_config)
+        true_state = np.array(
+            [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+        )
+        true_actuators = np.array([9.81, 0.0, 0.0, 0.0, 0.0])
+        hover = np.array([9.81, 0.0, 0.0])
+        specific_force = np.array([0.0, 0.0, 9.81])
+
+        initial = sensors.measure(0.0, true_state, true_actuators, specific_force)
+        ekf = ExtendedKalmanFilter(
+            vehicle,
+            actuators,
+            sensor_config,
+            EstimatorConfig(enabled=True),
+            initial,
+            gravity_m_s2=9.81,
+            initial_time_s=0.0,
+        )
+        for step in range(1, 101):
+            time_s = step * 0.02
+            measurement = sensors.measure(
+                time_s, true_state, true_actuators, specific_force
+            )
+            ekf.update(time_s, measurement, hover)
+
+        np.testing.assert_allclose(
+            ekf.accelerometer_bias,
+            sensor_config.accelerometer_bias_m_s2,
+            atol=0.06,
+        )
+        for axis in range(3):
+            self.assertIn(
+                15 + axis,
+                np.flatnonzero(
+                    ekf._last_channel_times > -np.inf
+                ).tolist(),
+            )
+
     def test_ekf_estimates_gyro_bias_and_smooths_noisy_measurements(self) -> None:
         vehicle = VehicleParameters3D()
         actuators = ActuatorParameters3D()

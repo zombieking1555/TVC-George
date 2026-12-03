@@ -7,7 +7,9 @@ import numpy as np
 
 from tvc_drone.physics.actuators import evaluate_actuator_dynamics_3d
 from tvc_drone.physics.attitude import quaternion_from_euler
+from tvc_drone.controllers.hybrid_controller_3d import HybridHandoffConfig3D
 from tvc_drone.controllers.lqr_3d import design_lqr_3d
+from tvc_drone.controllers.nmpc_3d import NMPCConfig3D
 from tvc_drone.physics.actuators import ActuatorParameters3D
 from tvc_drone.physics.physics_3d import VehicleParameters3D
 from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorSuite3D
@@ -60,6 +62,25 @@ class Phase2Configuration3DTests(unittest.TestCase):
             configured.actuator_parameters.maximum_gimbal_angular_velocity_rad_s,
             (1.0, 2.0),
         )
+
+    def test_controller_configs_are_available_from_the_simulation_profile(self) -> None:
+        nmpc = NMPCConfig3D(horizon_steps=4, solver_maxls=12)
+        handoff = HybridHandoffConfig3D(
+            consecutive_updates=3,
+            lqr_control_period_s=0.02,
+        )
+
+        config = simulation_profile_3d(
+            "ideal",
+            nmpc_config=nmpc,
+            hybrid_handoff_config=handoff,
+        )
+
+        self.assertEqual(config.nmpc_config.horizon_steps, 4)
+        self.assertEqual(config.nmpc_config.solver_maxls, 12)
+        self.assertEqual(config.nmpc_config.control_period_s, config.control_period_s)
+        self.assertEqual(config.hybrid_handoff_config.consecutive_updates, 3)
+        self.assertEqual(config.hybrid_handoff_config.lqr_control_period_s, 0.02)
 
     def test_mild_sensor_measurements_are_repeatable_and_noisy(self) -> None:
         config = simulation_profile_3d("mild").sensor_config

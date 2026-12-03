@@ -24,7 +24,6 @@ python -m unittest discover -s tests -v
 ## Project structure
 
 - `main.py` — entry point: configures and runs the 3D NMPC/LQR simulation, CSV export, plots, and replay (mild profile by default).
-- `parameters.py` — temporary re-export shim for subsystem-owned configs (kept for compatibility; prefer importing from `tvc_drone` modules).
 - `tvc_drone/` — main package:
   - `physics/` — `attitude.py`, `physics_3d.py`, `actuators.py`, `disturbances.py` (dormant 2D; 3D upgrade later)
   - `controllers/` — `lqr_3d.py`, `nmpc_3d.py`, `hybrid_controller_3d.py`, `control_analysis.py`
@@ -142,8 +141,8 @@ attitude at `(0,0,1) m`; initial actuator values are
 The default 3D vehicle is 1 kg with body dimensions `(0.11,0.11,0.30) m` and
 propeller radius `0.11 m`; the two gimbal limits are ±15 degrees, each with a
 0.05 s response lag, 270 deg/s velocity limit, and 720 deg/s² acceleration
-limit. Controller prediction defaults
-are a six-step horizon, two-step control hold, and eight optimizer iterations.
+limit. Controller prediction defaults are a 12-step (0.6 s) horizon, two-step
+control hold, 20 optimizer iterations, and an L-BFGS-B tolerance of `1e-5`.
 
 The 3D actuator model integrates thrust, both gimbal angles, and both gimbal
 angular rates. Its default per-axis limits are 270 deg/s velocity and
@@ -224,8 +223,8 @@ prediction step, RK4 integrates the same `evaluate_dynamics_3d` physics and
 only `[thrust_target, gimbal_1_target, gimbal_2_target]`; actuator limits,
 gimbal slew rates, rigid-body inertia coupling, and the actual thrust lever arm
 remain in the prediction model. It uses bounded L-BFGS-B and a shifted
-receding-horizon warm start. To reduce decision variables, the default six
-prediction steps use two-step move blocking (three or four knots as the
+receding-horizon warm start. To reduce decision variables, the default 12
+prediction steps use two-step move blocking (six or seven knots as the
 receding horizon phase advances); `control_hold_steps` is configurable.
 
 The tracking cost uses world-frame position and velocity error, a shortest-path
@@ -241,6 +240,10 @@ measured or estimated physical and actuator states; the controller does not
 read plant ground truth. Optimization success, message, iteration/function
 evaluation counts, and objective are exposed on the controller. An already
 optimal equilibrium warm start is recognized without invoking the optimizer.
+The controller also applies a bounded integral position-error trim as a
+force-vector offset; the hybrid controller retains that trim through its LQR
+phase. Its per-axis gains and integral limits are configurable in
+`NMPCConfig3D`.
 
 The 3D prediction model is used by `run_simulation_3d` in Stage 6. The planar
 `main.py` path remains unchanged unless `--3d` is selected.
@@ -310,7 +313,9 @@ direction arrow opposite the applied thrust, center-of-mass marker,
 ground plane, actual/reference trajectories, controller mode, and live state
 values. The default 3D demo selects the named `mild` profile; its sensor and
 actuator settings are recorded in the CSV metadata. Select or customize
-`simulation_profile_3d("ideal"|"mild", **overrides)` in `parameters.py`.
+`simulation_profile_3d("ideal"|"mild", **overrides)` in
+`tvc_drone/sim/simulation_3d.py`; NMPC and handoff tuning live in the
+profile's `nmpc_config` and `hybrid_handoff_config`.
 The 3D CSV export preserves quaternion attitude and includes derived Euler
 angles, references, measurements, actuators, commands, forces, torques, and
 controller mode sampled at 30 Hz.
@@ -417,16 +422,12 @@ The estimator is off by default, so ideal runs retain their original
 controller path and cost.
 `DisturbanceConfig` independently enables constant, periodic, and seeded
 stochastic world-frame forces and body torques. They are added to the physical
-equations (not to plotted positions). `ModelMismatchConfig` optionally changes
-the actual plant's mass, inertia, thrust effectiveness, COM location, and
-linear/angular damping while leaving the nominal `VehicleParameters` used for
-controller design unchanged. `SimulationResult` exposes disturbance histories
-and both nominal and actual vehicle parameters.
-Use `parameters.simulation_profile("ideal"|"mild"|"moderate"|"strong")` to
-start from repeatable presets; all actuator, sensor, estimator, disturbance,
-and mismatch settings can be overridden independently. The presets are
-experiment starting points, not claims that one strength is universally more
-realistic.
+equations (not to plotted positions). `SimulationResult3D` exposes disturbance
+histories and nominal vehicle parameters. Use
+`simulation_profile_3d("ideal"|"mild", **overrides)` in
+`tvc_drone/sim/simulation_3d.py` to start from repeatable presets; actuator,
+sensor, estimator, disturbance, NMPC, and handoff settings can be overridden
+through the profile.
 
 Imperfection settings use SI units:
 

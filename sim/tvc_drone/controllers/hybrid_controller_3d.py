@@ -46,19 +46,81 @@ class HybridNMPCController3D:
         nmpc: NonlinearMPCController3D,
         lqr: LQRController3D,
         *,
-        position_tolerance_m: float = 0.05,
-        velocity_tolerance_m_s: float = 0.16,
-        attitude_tolerance_rad: float = np.deg2rad(5.0),
-        yaw_envelope_tolerance_rad: float = np.deg2rad(15.0),
-        angular_velocity_tolerance_rad_s: float = 0.15,
-        airborne_clearance_m: float = 0.01,
-        actuator_thrust_tolerance_n: float = 0.5,
-        actuator_gimbal_tolerance_rad: float = np.deg2rad(1.0),
-        actuator_rate_tolerance_rad_s: float = 0.1,
-        consecutive_updates: int = 5,
-        bumpless_updates: int = 5,
+        config: HybridHandoffConfig3D | None = None,
+        position_tolerance_m: float | None = None,
+        velocity_tolerance_m_s: float | None = None,
+        attitude_tolerance_rad: float | None = None,
+        yaw_envelope_tolerance_rad: float | None = None,
+        angular_velocity_tolerance_rad_s: float | None = None,
+        airborne_clearance_m: float | None = None,
+        actuator_thrust_tolerance_n: float | None = None,
+        actuator_gimbal_tolerance_rad: float | None = None,
+        actuator_rate_tolerance_rad_s: float | None = None,
+        consecutive_updates: int | None = None,
+        bumpless_updates: int | None = None,
         lqr_control_period_s: float | None = None,
     ) -> None:
+        config = HybridHandoffConfig3D() if config is None else config
+        if not isinstance(config, HybridHandoffConfig3D):
+            raise ValueError("config must be a HybridHandoffConfig3D.")
+        position_tolerance_m = (
+            config.position_tolerance_m
+            if position_tolerance_m is None
+            else position_tolerance_m
+        )
+        velocity_tolerance_m_s = (
+            config.velocity_tolerance_m_s
+            if velocity_tolerance_m_s is None
+            else velocity_tolerance_m_s
+        )
+        attitude_tolerance_rad = (
+            config.attitude_tolerance_rad
+            if attitude_tolerance_rad is None
+            else attitude_tolerance_rad
+        )
+        yaw_envelope_tolerance_rad = (
+            config.yaw_envelope_tolerance_rad
+            if yaw_envelope_tolerance_rad is None
+            else yaw_envelope_tolerance_rad
+        )
+        angular_velocity_tolerance_rad_s = (
+            config.angular_velocity_tolerance_rad_s
+            if angular_velocity_tolerance_rad_s is None
+            else angular_velocity_tolerance_rad_s
+        )
+        airborne_clearance_m = (
+            config.airborne_clearance_m
+            if airborne_clearance_m is None
+            else airborne_clearance_m
+        )
+        actuator_thrust_tolerance_n = (
+            config.actuator_thrust_tolerance_n
+            if actuator_thrust_tolerance_n is None
+            else actuator_thrust_tolerance_n
+        )
+        actuator_gimbal_tolerance_rad = (
+            config.actuator_gimbal_tolerance_rad
+            if actuator_gimbal_tolerance_rad is None
+            else actuator_gimbal_tolerance_rad
+        )
+        actuator_rate_tolerance_rad_s = (
+            config.actuator_rate_tolerance_rad_s
+            if actuator_rate_tolerance_rad_s is None
+            else actuator_rate_tolerance_rad_s
+        )
+        consecutive_updates = (
+            config.consecutive_updates
+            if consecutive_updates is None
+            else consecutive_updates
+        )
+        bumpless_updates = (
+            config.bumpless_updates if bumpless_updates is None else bumpless_updates
+        )
+        lqr_control_period_s = (
+            config.lqr_control_period_s
+            if lqr_control_period_s is None
+            else lqr_control_period_s
+        )
         tolerances = (
             position_tolerance_m,
             velocity_tolerance_m_s,
@@ -130,6 +192,7 @@ class HybridNMPCController3D:
         self.bumpless_updates = int(bumpless_updates)
 
         self._active_controller = "NMPC"
+        self._integral_trim_time_s: float | None = None
         self._qualified_updates = 0
         self._bumpless_update_index = 0
         self._handoff_command: NDArray[np.float64] | None = None
@@ -270,6 +333,7 @@ class HybridNMPCController3D:
             started = perf_counter()
             command = self.nmpc.command(state, actuator, reference)
             self.nmpc_update_times_s.append(perf_counter() - started)
+            self._integral_trim_time_s = float(time_s)
             if gate_gimbal_rate is None:
                 gate_gimbal_rate = gate_actuator[3:5].copy()
             diagnostic = self._handoff_check(
@@ -309,6 +373,15 @@ class HybridNMPCController3D:
             actuator,
             reference_state=reference,
         )
+        elapsed_s = (
+            0.0
+            if self._integral_trim_time_s is None
+            else max(0.0, float(time_s) - self._integral_trim_time_s)
+        )
+        lqr_command = self.nmpc.apply_integral_trim(
+            lqr_command, state, reference, elapsed_s
+        )
+        self._integral_trim_time_s = float(time_s)
         update_time_s = perf_counter() - started
         self.lqr_update_times_s.append(update_time_s)
         self.lqr_update_count += 1

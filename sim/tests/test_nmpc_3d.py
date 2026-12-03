@@ -5,8 +5,16 @@ import unittest
 import numpy as np
 
 from tvc_drone.physics.attitude import normalize_quaternion, quaternion_from_euler
-from tvc_drone.controllers.nmpc_3d import NMPCWeights3D, NonlinearMPCController3D
-from tvc_drone.physics.actuators import ActuatorParameters3D, evaluate_actuator_dynamics_3d
+from tvc_drone.controllers.nmpc_3d import (
+    NMPCConfig3D,
+    NMPCWeights3D,
+    NonlinearMPCController3D,
+)
+from tvc_drone.physics.actuators import (
+    ActuatorParameters3D,
+    constrain_actuator_state_3d,
+    evaluate_actuator_dynamics_3d,
+)
 from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
 from tvc_drone.sim.references_3d import ReferenceState3D
 
@@ -62,6 +70,33 @@ class NMPC3DTests(unittest.TestCase):
         self.assertTrue(controller.last_optimization_success)
         self.assertGreater(controller.last_optimization_function_evaluations, 0)
         self.assertAlmostEqual(controller.last_optimization_objective, 0.0, delta=1e-8)
+
+    def test_controller_uses_nmpc_config_settings(self) -> None:
+        config = NMPCConfig3D(
+            control_period_s=0.05,
+            horizon_steps=3,
+            control_hold_steps=1,
+            max_iterations=4,
+            solver_ftol=1e-4,
+            solver_maxls=5,
+            weights=NMPCWeights3D(position=(1.0, 2.0, 3.0)),
+        )
+        controller = NonlinearMPCController3D(
+            self.vehicle,
+            self.actuators,
+            self.equilibrium_state,
+            self.equilibrium_input,
+            self.equilibrium_input,
+            config=config,
+        )
+
+        self.assertEqual(controller.control_period_s, config.control_period_s)
+        self.assertEqual(controller.horizon_steps, config.horizon_steps)
+        self.assertEqual(controller.control_hold_steps, config.control_hold_steps)
+        self.assertEqual(controller.max_iterations, config.max_iterations)
+        self.assertEqual(controller.weights, config.weights)
+        self.assertEqual(controller._solver_ftol, config.solver_ftol)
+        self.assertEqual(controller._solver_maxls, config.solver_maxls)
 
     def test_move_blocking_phase_advances_with_the_receding_horizon(self) -> None:
         controller = self.make_controller()
@@ -168,6 +203,78 @@ class NMPC3DTests(unittest.TestCase):
         )
 
         np.testing.assert_allclose(batched, scalar, rtol=1e-12, atol=1e-10)
+
+    def test_batch_dynamics_matches_scalar_actuator_model_at_stops(self) -> None:
+        controller = self.make_controller()
+        physical = np.tile(self.equilibrium_state, (3, 1))
+        physical[:, :3] = [[0.1, 0.0, 1.0], [0.0, -0.1, 1.1], [0.2, 0.1, 0.9]]
+        actuator_states = np.array(
+            [
+                [9.5, 0.1, -0.1, 0.2, -0.2],
+                [30.0, np.deg2rad(15.0), 0.0, 1.0, -0.3],
+                [8.0, -np.deg2rad(15.0), 0.05, -1.0, 0.1],
+            ]
+        )
+        commands = np.array(
+            [
+                [10.0, -0.05, 0.04],
+                [25.0, 0.1, -0.1],
+                [7.0, -0.1, 0.0],
+            ]
+        )
+        augmented = np.column_stack((physical, actuator_states))
+
+        batched = controller._dynamics_batch(augmented, commands)
+        scalar = np.vstack(
+            [
+                controller._dynamics(
+                    np.concatenate(
+                        (
+                            physical[index],
+                            constrain_actuator_state_3d(
+                                actuator_states[index], self.actuators
+                            ),
+                        )
+                    ),
+                    commands[index],
+                )
+                for index in range(len(commands))
+            ]
+        )
+
+        np.testing.assert_allclose(batched, scalar, rtol=1e-12, atol=1e-12)
+
+    def test_integral_trim_counters_position_error_and_is_bounded(self) -> None:
+        config = NMPCConfig3D(
+            horizon_steps=2,
+            control_hold_steps=1,
+            integral_position_gain=(0.5, 0.5, 0.5),
+            integral_position_limit_m_s=(0.05, 0.05, 0.05),
+        )
+        controller = NonlinearMPCController3D(
+            self.vehicle,
+            self.actuators,
+            self.equilibrium_state,
+            self.equilibrium_input,
+            self.equilibrium_input,
+            config=config,
+        )
+        displaced = self.equilibrium_state.copy()
+        displaced[0] = 0.2
+        command = self.equilibrium_input.copy()
+
+        for _ in range(100):
+            command = controller.apply_integral_trim(
+                self.equilibrium_input,
+                displaced,
+                self.reference,
+                0.05,
+            )
+
+        self.assertAlmostEqual(controller._integral_position_error[0], 0.05)
+        self.assertLess(command[1], 0.0)
+        self.assertTrue(np.all(command >= controller.lower_input))
+        self.assertTrue(np.all(command <= controller.upper_input))
 
     def test_optimizer_improves_displaced_state_and_respects_limits(self) -> None:
         controller = self.make_controller(horizon_steps=4, max_iterations=20)

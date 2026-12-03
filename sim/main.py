@@ -40,10 +40,7 @@ def main() -> None:
         hover,
         equilibrium_command,
         equilibrium_command,
-        control_period_s=control_period_s,
-        horizon_steps=simulation_config.nmpc_horizon_steps,
-        control_hold_steps=simulation_config.nmpc_control_hold_steps,
-        max_iterations=simulation_config.nmpc_max_iterations,
+        config=simulation_config.nmpc_config,
         gravity_m_s2=gravity_m_s2,
     )
     lqr_config = LQRConfig3D()
@@ -70,7 +67,7 @@ def main() -> None:
         HybridNMPCController3D(
             nmpc,
             lqr,
-            lqr_control_period_s=simulation_config.lqr_control_period_s,
+            config=simulation_config.hybrid_handoff_config,
         )
         if hybrid_compatible_reference
         else nmpc

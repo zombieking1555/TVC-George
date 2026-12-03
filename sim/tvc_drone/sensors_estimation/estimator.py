@@ -18,7 +18,7 @@ from tvc_drone.physics.attitude import (
 from tvc_drone.physics.physics_3d import VehicleParameters3D, evaluate_dynamics_3d
 from tvc_drone.sensors_estimation.sensors import SensorConfig3D, SensorMeasurement3D
 
-_ERROR_DIMENSION_3D = 20
+_ERROR_DIMENSION_3D = 23
 
 
 def _rotation_vector_to_quaternion(
@@ -38,7 +38,7 @@ def _rotation_vector_to_quaternion(
 
 @dataclass(frozen=True)
 class EstimatorConfig:
-    """Discrete 3D EKF tuning for [vehicle(12), actuators(5), gyro_bias(3)]."""
+    """Discrete 3D EKF tuning for [vehicle(13), actuators(5), gyro/accel bias(6)]."""
 
     enabled: bool = False
     process_noise_std: tuple[float, ...] = (
@@ -50,6 +50,7 @@ class EstimatorConfig:
         0.01, 0.01,             # gimbal angles (rad)
         0.05, 0.05,             # gimbal rates (rad/s)
         0.002, 0.002, 0.002,    # gyro bias (rad/s)
+        0.05, 0.05, 0.05,       # accelerometer bias (m/s^2)
     )
     initial_state_std: tuple[float, ...] = (
         0.5, 0.5, 0.5,          # position (m)
@@ -60,6 +61,7 @@ class EstimatorConfig:
         0.1, 0.1,               # gimbal angles (rad)
         0.3, 0.3,               # gimbal rates (rad/s)
         0.05, 0.05, 0.05,       # gyro bias (rad/s)
+        0.2, 0.2, 0.2,          # accelerometer bias (m/s^2)
     )
 
     def __post_init__(self) -> None:
@@ -84,7 +86,7 @@ class EstimatorConfig:
 
 
 class ExtendedKalmanFilter:
-    """Estimate 3D physical, actuator, and gyro-bias states from delayed sensors."""
+    """Estimate 3D physical, actuator, gyro-bias, and accelerometer-bias states."""
 
     def __init__(
         self,
@@ -109,11 +111,14 @@ class ExtendedKalmanFilter:
             initial_measurement.actuator_state, actuator_parameters
         )
         self.gyro_bias = np.zeros(3, dtype=float)
+        self.accelerometer_bias = np.zeros(3, dtype=float)
+        self._applied_command = self.actuator_state[:3].copy()
         self.covariance = np.diag(np.square(estimator_config.initial_state_std))
         self.time_s = float(initial_time_s)
         # Track last seen sample time per logical channel:
-        # pos(3), vel(3), att(1), gyro(3), thrust(1), gimbal(2), gimbal_rate(2) = 15
-        self._last_channel_times = np.full(15, -np.inf, dtype=float)
+        # pos(3), vel(3), att(1), gyro(3), thrust(1), gimbal(2),
+        # gimbal_rate(2), accelerometer(3) = 18
+        self._last_channel_times = np.full(18, -np.inf, dtype=float)
         self._measurement_update(initial_measurement)
 
     def update(
@@ -126,6 +131,10 @@ class ExtendedKalmanFilter:
         if not np.isfinite(time_s) or time_s < self.time_s - 1e-12:
             raise ValueError("Estimator update time must be finite and non-decreasing.")
         elapsed_s = max(0.0, float(time_s) - self.time_s)
+        self._applied_command = np.asarray(
+            applied_command if applied_command is not None else self._applied_command,
+            dtype=float,
+        ).copy()
         if elapsed_s > 0.0 and applied_command is not None:
             self._predict(elapsed_s, np.asarray(applied_command, dtype=float))
         self.time_s = float(time_s)
@@ -172,7 +181,7 @@ class ExtendedKalmanFilter:
         actuator = constrain_actuator_state_3d(
             base_actuator + error_state[12:17], self.actuator_parameters
         )
-        _ = base_bias + error_state[17:20]
+        _ = base_bias + error_state[17:23]
         phys_dot, act_dot = self._nominal_derivative(physical, actuator, command)
         return np.concatenate(
             (
@@ -180,7 +189,7 @@ class ExtendedKalmanFilter:
                 physical[10:13],
                 phys_dot[10:13],
                 act_dot,
-                np.zeros(3, dtype=float),
+                np.zeros(6, dtype=float),
             )
         )
 
@@ -209,7 +218,10 @@ class ExtendedKalmanFilter:
         if command.shape != (3,) or not np.all(np.isfinite(command)):
             raise ValueError("applied_command must contain three finite values.")
         continuous_jacobian = self._jacobian(
-            self.physical_state, self.actuator_state, self.gyro_bias, command
+            self.physical_state,
+            self.actuator_state,
+            np.concatenate((self.gyro_bias, self.accelerometer_bias)),
+            command,
         )
         transition = np.eye(_ERROR_DIMENSION_3D) + continuous_jacobian * elapsed_s
         process_variance = np.square(self.estimator_config.process_noise_std)
@@ -217,6 +229,12 @@ class ExtendedKalmanFilter:
             self.sensor_config.gyro_bias_drift_std_rad_s_sqrt_s
         )
         process_variance[17:20] = np.maximum(process_variance[17:20], gyro_drift_var)
+        accel_drift_var = np.square(
+            self.sensor_config.accelerometer_bias_drift_std_m_s2_sqrt_s
+        )
+        process_variance[20:23] = np.maximum(
+            process_variance[20:23], accel_drift_var
+        )
         self.covariance = (
             transition @ self.covariance @ transition.T
             + np.diag(process_variance * elapsed_s)
@@ -261,9 +279,10 @@ class ExtendedKalmanFilter:
     def _measurement_update(self, measurement: SensorMeasurement3D) -> None:
         phys_t = measurement.physical_sample_time_s
         act_t = measurement.actuator_sample_time_s
-        # Logical channel timestamps (15):
+        # Logical channel timestamps (18):
         # 0..2: pos xyz, 3..5: vel xyz, 6: attitude, 7..9: gyro xyz,
-        # 10: thrust, 11..12: gimbal 1..2, 13..14: gimbal rate 1..2
+        # 10: thrust, 11..12: gimbal 1..2, 13..14: gimbal rate 1..2,
+        # 15..17: accelerometer xyz
         channel_times = np.array(
             [
                 phys_t[0], phys_t[1], phys_t[2],
@@ -271,6 +290,7 @@ class ExtendedKalmanFilter:
                 phys_t[6],
                 phys_t[10], phys_t[11], phys_t[12],
                 act_t[0], act_t[1], act_t[2], act_t[3], act_t[4],
+                phys_t[13], phys_t[14], phys_t[15],
             ],
             dtype=float,
         )
@@ -403,6 +423,118 @@ class ExtendedKalmanFilter:
                 float(sensor.gimbal_rate_encoder_noise_std_rad_s[axis] ** 2)
             )
 
+        # Accelerometer (body-specific force) plus attitude and actuator error
+        # sensitivity (error indices 20..22 are accelerometer bias).
+        if np.any(new_mask[15:18]):
+            actuator_eval = evaluate_actuator_dynamics_3d(
+                self.actuator_state,
+                self._applied_command,
+                self.actuator_parameters,
+                apply_command_imperfections=False,
+            )
+            base_dynamics = evaluate_dynamics_3d(
+                self.physical_state,
+                actuator_eval.actual_control,
+                self.vehicle,
+                self.gravity_m_s2,
+            )
+            predicted_accel = (
+                base_dynamics.specific_force_body_m_s2
+                + self.accelerometer_bias
+            )
+            residual_accel = (
+                measurement.accelerometer_specific_force_body_m_s2
+                - predicted_accel
+            )
+
+            sensitivity = np.zeros((3, _ERROR_DIMENSION_3D), dtype=float)
+            step = 1e-6
+            for error_index in (6, 7, 8, 12, 13, 14):
+                plus_error = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+                minus_error = np.zeros(_ERROR_DIMENSION_3D, dtype=float)
+                plus_error[error_index] = step
+                minus_error[error_index] = -step
+
+                plus_physical = self.physical_state.copy()
+                plus_actuator = self.actuator_state.copy()
+                minus_physical = self.physical_state.copy()
+                minus_actuator = self.actuator_state.copy()
+                if error_index < 9:
+                    plus_physical[6:10] = normalize_quaternion(
+                        quaternion_multiply(
+                            self.physical_state[6:10],
+                            _rotation_vector_to_quaternion(
+                                plus_error[6:9]
+                            ),
+                        )
+                    )
+                    minus_physical[6:10] = normalize_quaternion(
+                        quaternion_multiply(
+                            self.physical_state[6:10],
+                            _rotation_vector_to_quaternion(
+                                minus_error[6:9]
+                            ),
+                        )
+                    )
+                else:
+                    actuator_offset = (plus_error[12:17], minus_error[12:17])
+                    plus_actuator = constrain_actuator_state_3d(
+                        self.actuator_state + actuator_offset[0],
+                        self.actuator_parameters,
+                    )
+                    minus_actuator = constrain_actuator_state_3d(
+                        self.actuator_state + actuator_offset[1],
+                        self.actuator_parameters,
+                    )
+
+                plus_eval = evaluate_dynamics_3d(
+                    plus_physical,
+                    evaluate_actuator_dynamics_3d(
+                        plus_actuator,
+                        self._applied_command,
+                        self.actuator_parameters,
+                        apply_command_imperfections=False,
+                    ).actual_control,
+                    self.vehicle,
+                    self.gravity_m_s2,
+                )
+                minus_eval = evaluate_dynamics_3d(
+                    minus_physical,
+                    evaluate_actuator_dynamics_3d(
+                        minus_actuator,
+                        self._applied_command,
+                        self.actuator_parameters,
+                        apply_command_imperfections=False,
+                    ).actual_control,
+                    self.vehicle,
+                    self.gravity_m_s2,
+                )
+                sensitivity[:, error_index] = (
+                    plus_eval.specific_force_body_m_s2
+                    - minus_eval.specific_force_body_m_s2
+                ) / (2.0 * step)
+            sensitivity[:, 20:23] = np.eye(3)
+
+            for axis in range(3):
+                channel_index = 15 + axis
+                if not new_mask[channel_index]:
+                    continue
+                age = float(ages[channel_index])
+                row = sensitivity[axis].copy()
+                rows.append(row)
+                residuals.append(float(residual_accel[axis]))
+                variances.append(
+                    float(
+                        sensor.accelerometer_noise_std_m_s2[axis] ** 2
+                        + sensor.accelerometer_resolution_m_s2[axis] ** 2
+                        / 12.0
+                        + age**2
+                        * float(
+                            self.covariance[20 + axis, 20 + axis]
+                        )
+                    )
+                )
+
         observation = np.vstack(rows)
         residual_vec = np.asarray(residuals, dtype=float)
         noise = np.diag(np.maximum(np.asarray(variances, dtype=float), 1e-12))
@@ -422,6 +554,7 @@ class ExtendedKalmanFilter:
             self.actuator_state + delta[12:17], self.actuator_parameters
         )
         self.gyro_bias += delta[17:20]
+        self.accelerometer_bias += delta[20:23]
 
         identity = np.eye(_ERROR_DIMENSION_3D)
         remainder = identity - gain @ observation

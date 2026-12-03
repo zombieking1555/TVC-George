@@ -1,6 +1,6 @@
 """Collision-aware integration for the 3D single-propeller vehicle model."""
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -21,9 +21,12 @@ from tvc_drone.physics.disturbances import (
     DisturbanceProfile,
     DisturbanceSample,
 )
-from tvc_drone.controllers.hybrid_controller_3d import HybridNMPCController3D
+from tvc_drone.controllers.hybrid_controller_3d import (
+    HybridHandoffConfig3D,
+    HybridNMPCController3D,
+)
 from tvc_drone.controllers.lqr_3d import LQRController3D
-from tvc_drone.controllers.nmpc_3d import NonlinearMPCController3D
+from tvc_drone.controllers.nmpc_3d import NMPCConfig3D, NonlinearMPCController3D
 from tvc_drone.physics.physics_3d import (
     STATE_DIMENSION_3D,
     VehicleParameters3D,
@@ -45,11 +48,11 @@ class SimulationConfig3D:
     duration_s: float = 8.0
     control_period_s: float = 0.05
     integration_step_s: float = 0.005
-    lqr_control_period_s: float = 0.01
     gravity_m_s2: float = 9.81
-    nmpc_horizon_steps: int = 6
-    nmpc_control_hold_steps: int = 2
-    nmpc_max_iterations: int = 8
+    nmpc_config: NMPCConfig3D = field(default_factory=NMPCConfig3D)
+    hybrid_handoff_config: HybridHandoffConfig3D = field(
+        default_factory=lambda: HybridHandoffConfig3D(lqr_control_period_s=0.01)
+    )
     initial_state: ReferenceState3D = field(
         default_factory=lambda: ReferenceState3D(
             position_world_m=(0.04, -0.03, 0.0),
@@ -87,18 +90,11 @@ class SimulationConfig3D:
             ("duration_s", self.duration_s),
             ("control_period_s", self.control_period_s),
             ("integration_step_s", self.integration_step_s),
-            ("lqr_control_period_s", self.lqr_control_period_s),
         ):
             if not np.isfinite(value) or value <= 0.0:
                 raise ValueError(f"{name} must be finite and greater than zero.")
         if not np.isfinite(self.gravity_m_s2) or self.gravity_m_s2 < 0.0:
             raise ValueError("gravity_m_s2 must be finite and non-negative.")
-        if self.nmpc_horizon_steps < 2:
-            raise ValueError("nmpc_horizon_steps must be at least two.")
-        if self.nmpc_control_hold_steps < 1:
-            raise ValueError("nmpc_control_hold_steps must be positive.")
-        if self.nmpc_max_iterations < 1:
-            raise ValueError("nmpc_max_iterations must be positive.")
         if not isinstance(self.initial_state, ReferenceState3D):
             raise ValueError("initial_state must be a ReferenceState3D.")
         if not isinstance(self.reference_state, ReferenceState3D):
@@ -126,6 +122,17 @@ class SimulationConfig3D:
             raise ValueError("disturbance_config must be a DisturbanceConfig.")
         if not isinstance(self.estimator_config, EstimatorConfig):
             raise ValueError("estimator_config must be an EstimatorConfig.")
+        if not isinstance(self.nmpc_config, NMPCConfig3D):
+            raise ValueError("nmpc_config must be an NMPCConfig3D.")
+        if not isinstance(self.hybrid_handoff_config, HybridHandoffConfig3D):
+            raise ValueError(
+                "hybrid_handoff_config must be a HybridHandoffConfig3D."
+            )
+        object.__setattr__(
+            self,
+            "nmpc_config",
+            replace(self.nmpc_config, control_period_s=self.control_period_s),
+        )
         if not isinstance(self.profile_name, str) or not self.profile_name:
             raise ValueError("profile_name must be a non-empty string.")
 
