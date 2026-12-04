@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "10 Hours"
+total_time: "12.5 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -122,7 +122,7 @@ This would involve adding additional actuators to literally push the drone, oppo
 
 2. Use a coaxial motor to spin 2 propellors in opposite directions
 
-Instead of balancing out the counter-torque ourselves, we embrace it by making two motors spin the opposite way on top of each other, both with their own propellors directing thrust downwards. This allows us to have our downward thrust while cancelling our spinning forces so that we can stay nice and still while in flight. In fact, I chose this coaxial motor [from amazon](https://www.amazon.com/dp/B07D7SYPMK?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80195839595022&hvbmt=be&hvlocint=&hvdev=c&hvocijid=2404447492833979234-B07D7SYPMK-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4583795316056228&channelId=69&ref_=asc_df_B07D7SYPMK&plpRedirect=mhFallback):
+Instead of balancing out the counter-torque ourselves, we embrace it by making two identical motors, hopefully creating the same counter-torque, spin the opposite way on top of each other, both with their own propellors directing thrust downwards. This allows us to have our downward thrust while cancelling our spinning forces so that we can stay nice and still while in flight. In fact, I chose this coaxial motor [from amazon](https://www.amazon.com/dp/B07D7SYPMK?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80195839595022&hvbmt=be&hvlocint=&hvdev=c&hvocijid=2404447492833979234-B07D7SYPMK-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4583795316056228&channelId=69&ref_=asc_df_B07D7SYPMK&plpRedirect=mhFallback):
 
 ![](/journal-assets/dec-three/coaxmotor.jpg)
 
