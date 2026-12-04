@@ -108,9 +108,28 @@ The main thing about LQR is that while its faster than NMPC, it's not as accurat
 
 Ultimately, this led to the following run:
 
-
+![](/journal-assets/dec-three/media1.gif)
 
 Finally, sim works, and I can move on in this project.
+
+**Part Two: The Motor**
+
+One of the most important things about this system is, of course, the propulsion. I'm making a propellor spin with a motor to cause this propulsion, but there's a little caveat that makes this more difficult for us. Say, for example, we had just one motor spinning one propellor on the bottom of our drone. This would work great, until we realize that our entire drone body starts rotating in the opposite direction of our motor, due to something called Counter-tourqe. This is caused because, as Newton taught us, every action has an equal and opposite reaction. So, because our motor makes a rotational force down in one direction, it also creates a rotational force in the opposite direction, upwards, which causes a lot of instability and things I dont want to deal with. This led me to think of two ways to counterract it:
+
+1. Add stabilizing propellor fans on the sides of the drone body
+
+This would involve adding additional actuators to literally push the drone, opposing the counter-torque. It would work, but it sounds like a lot of extra complexity, so I decided to explore option two first:
+
+2. Use a coaxial motor to spin 2 propellors in opposite directions
+
+Instead of balancing out the counter-torque ourselves, we embrace it by making two motors spin the opposite way on top of each other, both with their own propellors directing thrust downwards. This allows us to have our downward thrust while cancelling our spinning forces so that we can stay nice and still while in flight. In fact, I chose this coaxial motor [from amazon](https://www.amazon.com/dp/B07D7SYPMK?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80195839595022&hvbmt=be&hvlocint=&hvdev=c&hvocijid=2404447492833979234-B07D7SYPMK-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4583795316056228&channelId=69&ref_=asc_df_B07D7SYPMK&plpRedirect=mhFallback):
+
+![](/journal-assets/dec-three/coaxmotor.jpg)
+
+That's all the work I got done today. Tomorrow, I'll put some more work in on mapping out other necessary components!
+
+**Total time spent: 2.5 Hours**
+
 <!-- 
 https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics
 
