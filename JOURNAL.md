@@ -94,7 +94,23 @@ if you want to learn more about LQR or NMPC, take a look at these links! I thoug
 
 **Total time spent: 5h**
 
+## December 3, 2026: 3D Sim Tuning and Initial Hardware Planning
 
+Last time, we ended off with some errors in our NMPC > LQR Handoff. Luckily, there were a few things that were able to get fixed today. 
+
+1. NMPC does a lousy job because it can't see ahead:
+
+If You dont know how NMPC works already, here is a quick recap: NMPC is a control method that creates a model of a nonlinear system (a TVC drone with sensor noise, for example.) and creates a solution to get from an initial state to a target state by checking **As Many** options as possible. That is mainly controlled by a few things, namely `Horizon_Steps` and `Max_Iterations`. Horizon steps represents how far we look into the future to plan what we're doing now, and Max Iterations tells us how many times our controller is going to try to find a better solution to get to the target state. In our case, Horizon steps was previously only 6, giving us .3 seconds of look-ahead. Now, at 12 horizon steps, we look further ahead and we're able to find a more optimal path to [0,0,.5,0,0,0].
+
+2. LQR Gets a Bounded Integral Position Trim
+
+The main thing about LQR is that while its faster than NMPC, it's not as accurate. A linear model will always be an approximation of a nonlinear system, and as such, we will have error compile within the system. When this error was previously not corrected, it built up so much that it caused the drone to **spin out of control** in sim. Using a Integral Trim, I was able to help correct this error and keep the system more stable overall.
+
+Ultimately, this led to the following run:
+
+
+
+Finally, sim works, and I can move on in this project.
 <!-- 
 https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics
 
