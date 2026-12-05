@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "12.5 Hours"
+total_time: "13.5 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -108,7 +108,8 @@ The main thing about LQR is that while its faster than NMPC, it's not as accurat
 
 Ultimately, this led to the following run:
 
-![](/journal-assets/dec-three/media1.gif)
+![](https://fabricate.hackclub-assets.com/133902aec65ba3e44a14cfc7a31841e5e6679c351ae1327bb741fd0524247b14/image-gif/media1.gif)
+
 
 Finally, sim works, and I can move on in this project.
 
@@ -124,11 +125,61 @@ This would involve adding additional actuators to literally push the drone, oppo
 
 Instead of balancing out the counter-torque ourselves, we embrace it by making two identical motors, hopefully creating the same counter-torque, spin the opposite way on top of each other, both with their own propellors directing thrust downwards. This allows us to have our downward thrust while cancelling our spinning forces so that we can stay nice and still while in flight. In fact, I chose this coaxial motor [from amazon](https://www.amazon.com/dp/B07D7SYPMK?lv=shuf&hvlocphy=104521&linkCode=df0&psc=1&hvnetw=o&hvadid=80195839595022&hvbmt=be&hvlocint=&hvdev=c&hvocijid=2404447492833979234-B07D7SYPMK-&hvqmt=e&hvexpln=0&tag=bingshoppinga-20&hvtargid=pla-4583795316056228&channelId=69&ref_=asc_df_B07D7SYPMK&plpRedirect=mhFallback):
 
-![](/journal-assets/dec-three/coaxmotor.jpg)
+![](https://fabricate.hackclub-assets.com/52bbfa4a4e384c10b3909e1cb92aa809ccd9a9faff96319bb6d7a8bb034a16a9/image-jpeg/coaxmotor.jpg)
 
-That's all the work I got done today. Tomorrow, I'll put some more work in on mapping out other necessary components!
+
+That's all the work I got done today. Tomorrow, I'll put some more work into mapping out other necessary components!
 
 **Total time spent: 2.5 Hours**
+
+## December 4, 2026: Battery Calculation and PCB Hardware
+
+Jumping right in from last time, we have a motor chosen for the TVC Drone! Today, I did more research to find an appropriate battery, along with some other sensors that will be very helpful in localizing during flight.
+
+To find an appropriate battery for the motor (and other peripherals I'll need for the project) I started on Digikey with this helpful article about understanding RC power systems: [https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics](https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics)
+
+To begin the calculations, I took an educated guess on a good battery for the job and chose the **Zeee 3S LiPo Battery 2200mAh 11.1V 50C**
+
+![](/journal-assets/dec-four/battery.webp)
+
+Doing the "Fuzzy Math" discussed in the article, we:
+
+1. Multiply our motor weight, `170g`, by `3.5` to get a rough max wattage of `595W`.
+2. We have a max battery voltage of 11.1, so dividing `595` by `11.1` has us drawing `53.6 A` to achieve maximum RPM. 
+3. Using the LiPo capacity and amperage from our motor, we get a sustained flight of `2.2 Ah / 53.6` = .041 Hours, or **2.46 minutes**. This seems very short, and it is, but when you think about the fact that we will almost never be drawing this much current, and will be only balancing the weight of the drone for basically the entire flight, we get a more reasonable flight time for the purpose of this project. Referencing [this datasheet](https://manuals.plus/asin/B07Q6JPJQW), I can presume we could get a solid 5 minutes out of this battery, more than enough to do some hovering.
+4. With a batteries' C-rating and Capacity, we can find a theoretical max current draw by multiplying: `50C * 2.2 Ah` = **110 A** theoretical maximum.
+5. This gives us plenty of headroom even when our motor is pulling max current, something it likely won't be doing very often.
+
+Combining all of these factors together tells me this battery should be sufficient to move forward with.
+
+**Part 2: Sensors**
+
+Beginning this search, we need to understand the baseline requirements of our system. From there, we can narrow down and specify in a way that fits our needs. 
+
+Here is what my flight computer **MUST** do in order to know its state:
+
+1. Maintain reliable measurement of rotation
+2. Maintain reliable measurement of x, y, and z position
+3. Maintain repliable measurement of velocity (linear and angular)
+
+Knowing this, I deduced a list of sensors I plan to implement into the flight computer:
+
+1. IMU (gyro + accelerometer): Measure angular velocity and linear acceleration
+2. Barometer: Estimate an absolute z-value for our drone
+3. GPS: recieve position and velocity during flight
+4. Magnetometer: measure exact yaw to reference in keeping the drone rotationally stable
+5. Optical Flow Sensor: Estimate movement relative to the ground (complements GPS)
+6. Rangefinder (pointing down): measure distance to the ground, (complements Barometer)
+
+You will see I have some repeat forms of data collection on this list, and that's because I don't want to have to rely on one sensor for the only "source of truth" on a state variable. The more data, the more accurate we can make the measured drone state.
+
+For reference, take a look at this sensor matrix, which I made myself:
+
+![](/journal-assets/dec-four/sensormatrix.png)
+
+That's all for now. I'll be working more until next time!
+
+**Total Time Spent: 1 Hour**
 
 <!-- 
 https://sc-a.digikeyassets.com/en/blog/understanding-rc-power-system-basics
