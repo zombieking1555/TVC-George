@@ -188,11 +188,12 @@ Today I spent more time researching components, sensors, and hardwares to create
 
 ### 1. LSM6DSLTR (IMU / Accel)
 
-This 6-axis sensor is what will provide rotation and acceleration data for the drone. It has up to 16g accel range, 2000 dps gyro range, 6.66 kHz update rate, while running great on 3.3v. Also, it communicates on SPI.
+This 6-axis sensor is what will provide rotation and acceleration data for the drone. It has up to 16g accel range, 2000 dps gyro range, and a 6.66 kHz update rate, while running great on 3.3v. Also, it communicates on SPI.
 
-![](/journal-assets/dec-five/LSM6DSLTR.webp)
+![](https://fabricate.hackclub-assets.com/e5b27a766339715393aabb566a68c035724c3191c3a2fa69f3be55b75e0a0e2b/image-webp/LSM6DSLTR.webp)
 
-In hindsight, these pictures are somewhat mundane. Ill include a couple more in the rest of te journal, but only the ones that are actually interesting.
+
+In hindsight, these pictures are somewhat mundane. I'll include a couple more in the rest of the journal, but only the ones that are actually interesting.
 
 ### 2. BMP388 (Altimeter)
 
@@ -204,15 +205,17 @@ This 3-axis compass will provide a source of truth for drone orientation, assist
 
 ### 4. HGLRC M100-5883 (GPS)
 
-While the gps itself won't actually be baked into the PCB, it will provide important information to it, particularly our linear positions and velocities. I plan to run a line from the PCB to it a little higher up to get better sensor readings at about 10 Hz and 5v.
+While the GPS itself won't actually be baked into the PCB, it will provide important information to it, particularly our linear positions and velocities. I plan to run a line from the PCB to it a little higher up to get better sensor readings at about 10 Hz and 5v.
 
-![](/journal-assets/dec-five/GPS.webp)
+![](https://fabricate.hackclub-assets.com/95e0c45e08ba0094df3bdeea17f7472402530a2f8e10c22dfb66db71b9ee5530/image-webp/GPS.webp)
+
 
 ### 5. PMW3901 (Optical Flow)
 
 This sensor also won't be a physical part of the PCB, because it will be pointed down at the ground to measure X and Y velocity, assisting the GPS in providing stable State measurements. It records at up to 121 Hz, runs on 3.3 V, and will communicate over SPI.
 
-![](/journal-assets/dec-five/PMW3901.webp)
+![](https://fabricate.hackclub-assets.com/759c383c7a298953cae519437480893119f3d2a09f6edf1202b22e53cda13e06/image-webp/PMW3901.webp)
+
 
 ### 6. TMF8801 (ToF Rangefinder)
 
@@ -224,11 +227,12 @@ I chose this sensor to help out our altimeter in state filtering. It won't be pa
 - UJ20-C-H-G-SMT-1-P16-TR: USB-C receptacle for debugging
 - MP2338GTL-Z: Buck converter to power our PCB from the 11.1V Battery
 
-With all that in mind, there was a lot of stuff on this PCB already, and I was probably going to eventually add more as flight computer needs changed. What was left was the MCU, and I ended up going with a STM32H743VIT6 for now.
+With all that in mind, there was a lot of stuff on this PCB already, and I was probably going to eventually add more as flight computer needs changed. What was left was the MCU, and I ended up going with an STM32H743VIT6 for now.
 
-![](/journal-assets/dec-five/STM32H743VIT6.webp)
+![](https://fabricate.hackclub-assets.com/3979245969cd65285abc204e9caca0aa841330e5a7fced4431adcd571f0263f7/image-webp/STM32H743VIT6.webp)
 
-It's a 100-pin chip, which gives plenty of room for all of the sensors, it has a 480 MHz processor, with 2MB of Flash and 1MB of ram. IT has 6 SPI's, 4 I2C's, 8 UART's, and USB, which checks all of my boxes for what I would ever need. I chose a slightly overzealous chip because I wanted to have enough compute to run more advanced filtering and drone control algorithms.
+
+It's a 100-pin chip, which gives plenty of room for all of the sensors; it has a 480 MHz processor, with 2MB of Flash and 1MB of RAM. IT has 6 SPI's, 4 I2C's, 8 UART's, and USB, which checks all of my boxes for what I would ever need. I chose a slightly overzealous chip because I wanted to have enough compute to run more advanced filtering and drone control algorithms.
 
 This research took a while, but I'm excited to start working on the PCB itself. Again, all of my hardware choices in this journal (and future ones!) can be seen right inside the repo at [https://github.com/zombieking1555/TVC-George/blob/main/hardware.csv](https://github.com/zombieking1555/TVC-George/blob/main/hardware.csv). :) Until next time!
 
