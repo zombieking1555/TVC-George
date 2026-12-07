@@ -240,32 +240,35 @@ This research took a while, but I'm excited to start working on the PCB itself. 
 
 ## December 6, 2026: Began PCB Schematic
 
-Today, I jumped right in to designing the PCB to incorporate the sensors I researched yesterday into my drone's flight computer. This is my first time making a PCB, and I chose to use KiCad to design it.
+Today, I jumped right into designing the PCB to incorporate the sensors I researched yesterday into my drone's flight computer. This is my first time making a PCB, and I chose to use KiCad to design it.
 
-Starting off, I wired up the Buck-Converter that's responsible for stepping down our 11.1V battery voltage to a clean 3.3V that will be recieved nicely by the components. I took heavy inspiration from the datasheet's example routing to step down voltage to 5 volts:
+To start, I wired up the buck converter responsible for stepping down our 11.1V battery voltage to a clean 3.3V that the components will receive cleanly. I took heavy inspiration from the datasheet's example routing to step down voltage to 5 volts:
 
-![](/journal-assets/dec-six/Buck-Reference-Schem.png)
+![](https://fabricate.hackclub-assets.com/1d631aaf424dc2282e57e4625de93bbcaffdd440bb1207057aefe4e9004700ab/image-png/Buck-Reference-Schem.png)
+
 
 Here's what I learned about why all of this stuff is needed on this circuit, and why I implemented it into my board:
 
 1. C1: This capacitor sits on the input line, absorbing any spikes and keeping current steady into the chip to make everything nicer on the other side.
 2. C4: Running it from SS to Ground creates a sort of "timer" that makes the voltage increase from 0-3.3V at startup nice and controlled, stopping current spikes.
 3. C3: A "bootstrap capacitor" (BST, like bootstrap, perhaps?) that ensures the transistor on the inside is fully on.
-4. L1: Stores the electrical output of the buck-converter, making current consistent for the rest of the PCB.
-5. C2: Acts as a final filter for output voltage to prevent any spikes from causing harm to the board.
+4. L1: Stores the electrical output of the buck converter, making current consistent for the rest of the PCB.
+5. C2: Acts as a final filter for the output voltage to prevent spikes from damaging the board.
 
-And, of course, theres R1 and R2, which are actually determining what our final voltage is. Our equation is:
+And, of course, there are R1 and R2, which actually determine what our final voltage is. Our equation is:
 $$V_{OUT} = V_{REF} \times \left(1 + \frac{R_{top}}{R_{bot}}\right)$$ 
 where 
 $$V_{REF} = 0.5V$$ 
-and our resistors are divided to give us a final voltage. in the example, the top resistor has an kΩ value of 90.9, while the bottom has one of 10. Math tells us that comes out to be a flat 9, and when we add one and multiply by that .5, we get the 5V the example is advertising. In our case, we need 3.3 volts, so we switch out the 90.9kΩ resistor for a 56.2kΩ. Mine looks like this:
+and our resistors are divided to give us a final voltage. in the example, the top resistor has an kΩ value of 90.9, while the bottom has one of 10. Math tells us that it comes out to be a flat 9, and when we add one and multiply by that .5, we get the 5V the example is advertising. In our case, we need 3.3 volts, so we switch out the 90.9kΩ resistor for a 56.2kΩ. Mine looks like this:
 
-![](/journal-assets/dec-six/Buck-Schem.png)
+![](https://fabricate.hackclub-assets.com/324457caf00cf23d64ef825a7f727ba835cc5169e1c017c4223270a245c9f2bf/image-png/Buck-Schem.png)
+
 
 Definitely not quite as pretty, but I don't think I'm doing a terrible job considering this is my first try. Today, I only schemed the buck converter, MCU, and IMU, and wiring up those components to each other was quite straightforward. It was very similar to the wiring from my last project with an SD module and Rpi Pico, as both use SPI. Here is my current masterpiece:
 
-![](/journal-assets/dec-six/PCB-schem.png)
+![](https://fabricate.hackclub-assets.com/4b5a3c790f7f5d8e941a18c225072b2a07c535bc4f68edcbf31626290e04387b/image-png/PCB-schem.png)
 
-If I've committed any crimes so far that you notice, please don't hesitate to reach out to me and let me know how bad of a job I did! I'm excited to keep working on this design, so I'll be writing the next journal after a little more progress :)
+
+If I've committed any crimes so far that you notice, please don't hesitate to reach out to me and let me know how bad a job I did! I'm excited to keep working on this design, so I'll be writing the next journal after a little more progress :)
 
 **Total Time Spent: 3 Hours**
