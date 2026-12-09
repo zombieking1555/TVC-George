@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "19 Hours"
+total_time: "22.5 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -272,3 +272,35 @@ Definitely not quite as pretty, but I don't think I'm doing a terrible job consi
 If I've committed any crimes so far that you notice, please don't hesitate to reach out to me and let me know how bad a job I did! I'm excited to keep working on this design, so I'll be writing the next journal after a little more progress :)
 
 **Total Time Spent: 3 Hours**
+
+## December 9, 2026: PCB Cleanup
+
+To be honest, my PCB schematic from a few days ago looked pretty bad. Today, I spent a few hours cleaning everything up, making some slight changes, and learning a little more about KiCad.
+
+### Buck-Converter
+
+The first improvement was modularizing the schematic. Now, instead of a big jumble of wires going everywhere, I'm taking advantage of power symbols and universal labels to establish connections even when things aren't literally *tethered* by wires. That makes the buck converter now look like this:
+
+![](/journal-assets/dec-nine/buck-schem.png)
+
+The biggest change is I've implemented a small circuit for the EN pin. This is the pin responsible for actually enabling the buck converter; without it, it wouldn't ever push power through. Looking at the datasheet told me that it will function properly between 1.3 and 6 Volts, meaning I needed to find a way to make sure it recieves that when our Input Voltage is anywhere from 5V (USB Power) to 13V (Lipo Battery Power). So, I'm using a top-bottom resistor divider. 
+Using a divider with $R_{\text{top}} = 15\text{ k}\Omega$ and $R_{\text{bottom}} = 10\text{ k}\Omega$ scales our input voltage down by a factor of $\frac{10}{15 + 10} = 0.4$ (40%).
+When we input 5 volts, EN gets 2, which is sufficiently over 1.3 for function. When we input 13, EN gets 5.2, which is sufficiently under 6.0V, meaning we will be good for power in either configuration. Of course, we could have used 100kΩ and 150kΩ to get the same 40% ratio. Why didn't I? It's because after reading the datasheet some more, We found that `EN` can pull up to 10 µA of current. If we used the big resistors, that would mean a voltage drop of up to 1.5V is possible (via $V = I \times R$). With that sorted, our buck converter schematic is done for now, and we move onto the next.
+
+### IMU / MCU
+
+I'm putting these two together because they are much smaller in substance of change. First, lets look at the IMU:
+
+![](/journal-assets/dec-nine/imu-schem.png)
+
+The main improvement here is using global labels instead of long wire lines to connect the IMU to the MCU, allowing me to clean up the rest of the schematic and organize it into sections. Since I'm using SPI here, the only output wire for data is SDO, while the other 3 are inputs from the MCU. Speaking of, here's what the top half of it looks like now:
+
+![](/journal-assets/dec-nine/mcu-schem.png)
+
+Now, we have some much cleaner wiring up top. Specifically, the VDD/VDDA/VBAT pins have been disconnected and now each have their own separate connections via capacitor to GND. This helps because these pins are all around the board, and when it comes to the PCB, we will have to route 3.3v basically everywhere. I also added a 2-pin module to the BOOT0 pin. Putting a bridge over the top will allow me to connect the pin to 3.3V and enter bootloader on the MCU for data upload. You can see global labels on the right which connect over to the IMU as well. 
+
+Thats all for now! Our schematic is still quite empty. Next progress will involve wiring out the rest of the components.
+
+![](/journal-assets/dec-nine/full-schem.png)
+
+**Total Time Spent: 3.5 Hours**

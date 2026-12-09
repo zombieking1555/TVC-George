@@ -469,7 +469,7 @@
       "no_connect_dangling": "warning",
       "pin_not_connected": "error",
       "pin_not_driven": "error",
-      "pin_to_pin": "warning",
+      "pin_to_pin": "error",
       "power_pin_not_driven": "error",
       "same_local_global_label": "warning",
       "same_local_global_power": "warning",
@@ -667,7 +667,7 @@
       "dashed_lines_dash_length_ratio": 12.0,
       "dashed_lines_gap_length_ratio": 3.0,
       "default_line_thickness": 6.0,
-      "default_text_size": 50.0,
+      "default_text_size": 25.0,
       "field_names": [],
       "hop_over_size_choice": 0,
       "intersheets_ref_own_page": false,
@@ -702,7 +702,7 @@
         "uuid": "699f258c-726c-4d6a-a5b9-91d229e91435"
       }
     ],
-    "used_designators": "#PWR1-8,C1-11,C10_VCAP2,L1,R1-4,SW1,U1-4",
+    "used_designators": "#FLG1-3,#PWR1-39,C1-16,C10_VCAP2,J1,L1,R1-5,SW1,U1-4",
     "variants": []
   },
   "sheets": [
