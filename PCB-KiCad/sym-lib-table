@@ -1,4 +1,6 @@
 (sym_lib_table
 	(version 7)
 	(lib (name "MP2338GTL-Z") (type "KiCad") (uri "C:/Users/cliff/Downloads/ul_MP2338GTL-Z/KiCADv6/2026-12-06_22-02-47.kicad_sym") (options "") (descr ""))
+	(lib (name "UJ20-C-H-G-SMT-1-P16-TR") (type "KiCad") (uri "C:/Users/cliff/Downloads/UJ20_C_H_G_SMT_1_P16_TR/UJ20-C-H-G-SMT-1-P16-TR.kicad_sym") (options "") (descr ""))
+	(lib (name "BMP388") (type "KiCad") (uri "C:/Users/cliff/Downloads/BMP388/KiCADv6/2026-12-12_02-49-23.kicad_sym") (options "") (descr ""))
 )

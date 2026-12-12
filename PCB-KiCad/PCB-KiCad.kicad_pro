@@ -702,7 +702,7 @@
         "uuid": "699f258c-726c-4d6a-a5b9-91d229e91435"
       }
     ],
-    "used_designators": "#FLG1-3,#PWR1-39,C1-16,C10_VCAP2,J1,L1,R1-5,SW1,U1-4",
+    "used_designators": "#FLG1-3,#PWR1-51,C1-18,C10_VCAP2,J1-2,L1,R1-8,SW1,U1-4",
     "variants": []
   },
   "sheets": [

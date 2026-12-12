@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "22.5 Hours"
+total_time: "24 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -307,3 +307,30 @@ That's all for now! Our schematic is still quite empty. Next progress will invol
 ![](https://fabricate.hackclub-assets.com/63cf0d11ec4a6c5284f1d034dbc7fd08d8da7cb4f1a21f2b156c324d7a135571/image-png/full-schem.png)
 
 **Total Time Spent: 3.5 Hours**
+
+## December 11, 2026: PCB Schematic Additions
+
+Today, I did some more work on the PCB schematic, wiring up the USB-C module and BMP388. Starting with the USB-C:
+
+![](/journal-assets/dec-eleven/USBC-Schematic.png)
+
+This wiring was quite simple compared to some of the circuits I worked on earlier in the project, and that's mainly because most of these pins have at least one buddy doing the exact same thing:
+
+- VBUS and VBUS_1 both feed into the Buck-Converter to step down 5V to 3.3V to feed our PCB
+- DP1 and DP2 both line up with the Data-plus pin on our MCU
+- DN1 and DN2 both connect over to Data-minus on the MCU
+- All the shield pins connect straight to ground to prevent static from doing anything bad
+
+That's most of what this diagram has going for it. All the repeating is because of the nice plus of USB-C being no orientation bias. In my opinion, the extra pins is much better than being forced into a pesky micro-USB. The hardest part was just finding the correct pins to connect for data on the MCU. After searching the datasheet for a while, I was able to find the pins:
+
+![](/journal-assets/dec-eleven/USBC-Datasheet.png)
+
+Notice OTG_FS_DP on PA12 and OTG_FS_DM on PA11, corresponding with D+ and D- respectively. Connecting these up finished the circuit, so I moved onto the BMP.
+
+![](/journal-assets/dec-eleven/BMP-Schematic.png)
+
+The BMP was quite easy to wire up as well, because it works pretty much the same as the IMU over SPI. th SCK, SDI, and SDO pins connect to the same SPI bus as the IMU, and the CSB pin gets its own GPIO. Connecting up ground and power was all that was left, and that rounded out the progress today. Here's the full schematic right now:
+
+![](/journal-assets/dec-eleven/Dec11-Progress.png)
+
+**Total Time Spent: 1.5 Hours**
