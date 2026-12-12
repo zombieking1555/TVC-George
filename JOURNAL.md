@@ -312,25 +312,25 @@ That's all for now! Our schematic is still quite empty. Next progress will invol
 
 Today, I did some more work on the PCB schematic, wiring up the USB-C module and BMP388. Starting with the USB-C:
 
-![](/journal-assets/dec-eleven/USBC-Schematic.png)
+![](https://fabricate.hackclub-assets.com/2ffb8d581bde8549c76a8686810a75047414040b189da60e1f23f3bb8815b5da/image-png/USBC-Schematic.png)
 
-This wiring was quite simple compared to some of the circuits I worked on earlier in the project, and that's mainly because most of these pins have at least one buddy doing the exact same thing:
+This wiring was quite simple compared to some of the circuits I worked on earlier in the project, and that's mainly because most of these pins have at least one buddy doing the same thing:
 
 - VBUS and VBUS_1 both feed into the Buck-Converter to step down 5V to 3.3V to feed our PCB
 - DP1 and DP2 both line up with the Data-plus pin on our MCU
 - DN1 and DN2 both connect over to Data-minus on the MCU
 - All the shield pins connect straight to ground to prevent static from doing anything bad
 
-That's most of what this diagram has going for it. All the repeating is because of the nice plus of USB-C being no orientation bias. In my opinion, the extra pins is much better than being forced into a pesky micro-USB. The hardest part was just finding the correct pins to connect for data on the MCU. After searching the datasheet for a while, I was able to find the pins:
+That's most of what this diagram has going for it. All the repeating is because of the nice plus of USB-C being no orientation bias. In my opinion, the extra pins are much better than being forced into a pesky micro-USB. The hardest part was just finding the correct pins to connect for data on the MCU. After searching the datasheet for a while, I was able to find the pins:
 
-![](/journal-assets/dec-eleven/USBC-Datasheet.png)
+![](https://fabricate.hackclub-assets.com/58cb0f44bc7df15559e2034f0456d9adab83fddb4209df82f892b73fe7f3872a/image-png/USBC-Datasheet.png)
 
-Notice OTG_FS_DP on PA12 and OTG_FS_DM on PA11, corresponding with D+ and D- respectively. Connecting these up finished the circuit, so I moved onto the BMP.
+Notice OTG_FS_DP on PA12 and OTG_FS_DM on PA11, corresponding to D+ and D-, respectively. Connecting these up finished the circuit, so I moved on to the BMP.
 
-![](/journal-assets/dec-eleven/BMP-Schematic.png)
+![](https://fabricate.hackclub-assets.com/ff132d30ebd6bed916337335cffeba7c3787ac0813bb1dbd0440795aaf8c2a12/image-png/BMP-Schematic.png)
 
-The BMP was quite easy to wire up as well, because it works pretty much the same as the IMU over SPI. th SCK, SDI, and SDO pins connect to the same SPI bus as the IMU, and the CSB pin gets its own GPIO. Connecting up ground and power was all that was left, and that rounded out the progress today. Here's the full schematic right now:
+The BMP was quite easy to wire up as well, because it works pretty much the same as the IMU over SPI. The SCK, SDI, and SDO pins connect to the same SPI bus as the IMU, and the CSB pin gets its own GPIO. Connecting up ground and power was all that was left, and that rounded out the progress today. Here's the full schematic right now:
 
-![](/journal-assets/dec-eleven/Dec11-Progress.png)
+![](https://fabricate.hackclub-assets.com/c7cce7ea81cf68d67506c3ecde1f53e8776e281bdf27ce3511b66dd3aa795e21/image-png/Dec11-Progress.png)
 
 **Total Time Spent: 1.5 Hours**
