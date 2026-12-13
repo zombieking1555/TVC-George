@@ -339,18 +339,18 @@ The BMP was quite easy to wire up as well, because it works pretty much the same
 
 Today was a little more time wiring up the hardware components for the flight computer. For the Micro-SD, I started in datasheets, finding the correct MCU pins. the SD writer communicates over four data channels in 4-bit mode (which is what I'm using this time!), as well as with a Command (CMD) protocol. Luckily, some planning ahead assured my MCU was double-compatible with communicating to Micro-SD in this way, leading to this little wiring diagram:
 
-![](/journal-assets/dec-twelve/sd-schematic.png)
+![](https://fabricate.hackclub-assets.com/63dd8f746247aca8a4e59634737e31f16ecf683af5665010d5c09c1112ae4600/image-png/sd-schematic.png)
 
-Up next was the magnetometer, which took its own respective time. Communicating over SPI was already familiar, so I went out searching through the datasheet for only small answers. Fining the datasheet connection diagram:
+Up next was the magnetometer, which took its own time. Communicating over SPI was already familiar, so I went out searching through the datasheet for only small answers. Finding the datasheet connection diagram:
 
-![](/journal-assets/dec-twelve/magnetometer-doc.png)
+![](https://fabricate.hackclub-assets.com/04d347479798bf57f496d9f9f0909392a7418e0159b944304b118ed25026cfa2/image-png/magnetometer-doc.png)
 
-Made the rest of the wiring nice and simple. The cool thing about this magnetometer is that there's a dedicated Data Ready pin right on it. At the moment, I'm not using it because I'll be recieving samples faster from the IMU, and so it's not as important for sensor fusion to know right when a new frame of data is ready to be recieved from the magnetometer. This quicker work led into this wiring work:
+Made the rest of the wiring nice and simple. The cool thing about this magnetometer is that there's a dedicated Data Ready pin right on it. At the moment, I'm not using it because I'll be receiving samples faster from the IMU, and so it's not as important for sensor fusion to know right when a new frame of data is ready to be received from the magnetometer. This quicker work led into this wiring work:
 
-![](/journal-assets/dec-twelve/mag-schematic.png)
+![](https://fabricate.hackclub-assets.com/e135f8bec4ba11f1ede1845c08a2a1e2f1ecde6d04d4b47d16c1f4f2ddbf205a/image-png/mag-schematic.png)
 
-Overall, the schematic is filling up. There is just a few more sensors for me to add before moving straight on forward into the PCB design. One last picture of progress so far:
+Overall, the schematic is filling up. There are just a few more sensors for me to add before moving straight forward into the PCB design. One last picture of progress so far:
 
-![](/journal-assets/dec-twelve/full-schematic.png)
+![](https://fabricate.hackclub-assets.com/9a66cf0365177b0ce4252800e4db1cf41beab383b8111d1123ff98f0208d3319/image-png/full-schematic.png)
 
 **Total Time Spent: 1 Hour**
