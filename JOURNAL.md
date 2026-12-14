@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "25 Hours"
+total_time: "27 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -335,7 +335,7 @@ The BMP was quite easy to wire up as well, because it works pretty much the same
 
 **Total Time Spent: 1.5 Hours**
 
-## December 11, 2026: PCB Micro-SD + Magnetometer
+## December 12, 2026: PCB Micro-SD + Magnetometer
 
 Today was a little more time wiring up the hardware components for the flight computer. For the Micro-SD, I started in datasheets, finding the correct MCU pins. the SD writer communicates over four data channels in 4-bit mode (which is what I'm using this time!), as well as with a Command (CMD) protocol. Luckily, some planning ahead assured my MCU was double-compatible with communicating to Micro-SD in this way, leading to this little wiring diagram:
 
@@ -354,3 +354,21 @@ Overall, the schematic is filling up. There are just a few more sensors for me t
 ![](https://fabricate.hackclub-assets.com/9a66cf0365177b0ce4252800e4db1cf41beab383b8111d1123ff98f0208d3319/image-png/full-schematic.png)
 
 **Total Time Spent: 1 Hour**
+
+## December 13, 2026: Servo Decisions + CAD Startup
+
+Today, I took a break from PCB design to decide on actuation for my coaxial-propellor thrust source, and get some things going in CAD for use later. First up, the servo: I decided on the **GDW DS290MG** Micro-servo, for a mix of strength, durability, price, and weight. It's small enough that it will be manageable for my design, has extremely low backlash that's going to help a lot when it comes to precise gimballing, and generates a good amount of torque in the 4.8V-8.4V range. There wasn't a model anywhere, but following a drawing, I was able to CAD up this:
+
+![](/journal-assets/dec-thirteen/SpinningServo-Gif.gif)
+
+Moving right along to the motor, I got started right away with the modeling. As a reminder, Ill be using the CRM 2208 Coaxial dual-motor for my propellor design, and the available measurements were... questionable at best:
+
+![](/journal-assets/dec-thirteen/2208-Measurement.png)
+
+I did try my very best to be somewhat accurate, and I was happy enough with this result:
+
+![](/journal-assets/dec-thirteen/CRM2208-Cad.png)
+
+With the first deisgn session out of the way, I've opened a new can of worms as far as ways to build this project goes. At least I like to CAD.
+
+**Total Time Spent: 2 Hours**
