@@ -357,18 +357,19 @@ Overall, the schematic is filling up. There are just a few more sensors for me t
 
 ## December 13, 2026: Servo Decisions + CAD Startup
 
-Today, I took a break from PCB design to decide on actuation for my coaxial-propellor thrust source, and get some things going in CAD for use later. First up, the servo: I decided on the **GDW DS290MG** Micro-servo, for a mix of strength, durability, price, and weight. It's small enough that it will be manageable for my design, has extremely low backlash that's going to help a lot when it comes to precise gimballing, and generates a good amount of torque in the 4.8V-8.4V range. There wasn't a model anywhere, but following a drawing, I was able to CAD up this:
+Today, I took a break from PCB design to decide on actuation for my coaxial-propeller thrust source and get some things going in CAD for use later. First up, the servo: I decided on the **GDW DS290MG** micro-servo for a mix of strength, durability, price, and weight. It's small enough that it will be manageable for my design, has extremely low backlash that's going to help a lot when it comes to precise gimballing, and generates a good amount of torque in the 4.8V-8.4V range. There wasn't a model anywhere, but following a drawing, I was able to CAD up this:
 
-![](/journal-assets/dec-thirteen/SpinningServo-Gif.gif)
+![](https://fabricate.hackclub-assets.com/961988ddb0aceea9e1538da41aa4d1b96f1d3af6b4202c9c73b1862207233701/image-gif/SpinningServo-Gif.gif)
 
-Moving right along to the motor, I got started right away with the modeling. As a reminder, Ill be using the CRM 2208 Coaxial dual-motor for my propellor design, and the available measurements were... questionable at best:
 
-![](/journal-assets/dec-thirteen/2208-Measurement.png)
+Moving right along to the motor, I got started right away with the modeling. As a reminder, I'll be using the CRM 2208 Coaxial dual-motor for my propeller design, and the available measurements were... questionable at best:
+
+![](https://fabricate.hackclub-assets.com/28193ea37b7c1b34a047b47bf399996895e66c575b030287e733ff0e88d540c6/image-png/2208-Measurement.png)
 
 I did try my very best to be somewhat accurate, and I was happy enough with this result:
 
-![](/journal-assets/dec-thirteen/CRM2208-Cad.png)
+![](https://fabricate.hackclub-assets.com/d6307d941a757f5bd3875f951e19c299c1bf0f42cc778e7bf0abed6cd94770eb/image-png/CRM2208-Cad.png)
 
-With the first deisgn session out of the way, I've opened a new can of worms as far as ways to build this project goes. At least I like to CAD.
+With the first design session out of the way, I've opened a new can of worms as far as ways to build this project go. At least I like to CAD.
 
 **Total Time Spent: 2 Hours**
