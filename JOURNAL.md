@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "27 Hours"
+total_time: "29 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -371,5 +371,19 @@ I did try my very best to be somewhat accurate, and I was happy enough with this
 ![](https://fabricate.hackclub-assets.com/d6307d941a757f5bd3875f951e19c299c1bf0f42cc778e7bf0abed6cd94770eb/image-png/CRM2208-Cad.png)
 
 With the first design session out of the way, I've opened a new can of worms as far as ways to build this project go. At least I like to CAD.
+
+**Total Time Spent: 2 Hours**
+
+## December 14, 2026: Inner Gimbal CAD Progression
+
+This is a shorter log, but I spent a couple hours today running through some more CAD for the gimballing propellor. Currently, I'm working on the inner gimbal, but more linkages are needed before I can call it complete. The Gimbal tube is about 6 inches long in the current design, with the servo mounted directly onto the rotating ring. I need to link up the servo arm to the tube itself, but I've thought of some improvements on the current design that I'll implement first:
+
+1. Make the tube shorter, pushing down the rotation axle closer to the motor. This will bring the pivot point closer to the main mass, requiring less torque out of the servo to make the same rotation.
+2. Thicken the main tube by a little. It might be a little too thin now, which could cause bending and inconsistiency in control later on.
+3. Reasess movement freedom: currently, the gimbal sits at just over 11 degrees of rotation on both sides of directly vertical, which should be plenty for the thrust-vectoring aspect of this project. Thickening the main tube might affect this freedom, so reassessing before committing to the idea, and verifying in the sim should resolve this issue with testing.
+
+Heres today's progress:
+
+![](/journal-assets/dec-fourteen/InnerGimbalGif.gif)
 
 **Total Time Spent: 2 Hours**
