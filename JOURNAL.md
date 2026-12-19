@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "29 Hours"
+total_time: "31.5 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -387,3 +387,11 @@ Here's today's progress:
 ![](https://fabricate.hackclub-assets.com/73add365cf78587d5b2a79c5082765a5bba73655578103bb4ec9a8940588b90e/image-gif/InnerGimbalGif.gif)
 
 **Total Time Spent: 2 Hours**
+
+## December 18, 2026: Inner Gimbal Linkages + Outer Foundation
+
+Another shorter log today, but I spent a few more hours cleaning up the model and finishing the linkages for the inner gimbal. Starting with a servo and pivoting tube from last time, some quick research led me towards a plan to use music wire to connect the two. It will tie their movement together, allowing me to run the servo to actuate the tube. Space and torque is starting to become a concern, and as such, I'm hoping to modify the motor mount to secure it closer to the rotation axis. Outer gimbal coming soon!
+
+![](/journal-assets/dec-eighteen/InnerGimbalFull.gif)
+
+**Total Time Spent: 2.5 Hours**
