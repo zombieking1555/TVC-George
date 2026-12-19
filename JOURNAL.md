@@ -390,8 +390,8 @@ Here's today's progress:
 
 ## December 18, 2026: Inner Gimbal Linkages + Outer Foundation
 
-Another shorter log today, but I spent a few more hours cleaning up the model and finishing the linkages for the inner gimbal. Starting with a servo and pivoting tube from last time, some quick research led me towards a plan to use music wire to connect the two. It will tie their movement together, allowing me to run the servo to actuate the tube. Space and torque is starting to become a concern, and as such, I'm hoping to modify the motor mount to secure it closer to the rotation axis. Outer gimbal coming soon!
+Another shorter log today, but I spent a few more hours cleaning up the model and finishing the linkages for the inner gimbal. Starting with a servo and pivoting tube from last time, some quick research led me towards a plan to use music wire to connect the two. It will tie their movement together, allowing me to run the servo to actuate the tube. Space and torque are starting to become a concern, and as such, I'm hoping to modify the motor mount to secure it closer to the rotation axis. Outer gimbal coming soon!
 
-![](/journal-assets/dec-eighteen/InnerGimbalFull.gif)
+![](https://fabricate.hackclub-assets.com/b35b392a84a93fb12b46508ad574e4955fa69ba944b95fc5a2ae099851d03953/image-gif/InnerGimbalFull.gif)
 
 **Total Time Spent: 2.5 Hours**
