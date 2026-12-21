@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "31.5 Hours"
+total_time: "34 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -393,5 +393,19 @@ Here's today's progress:
 Another shorter log today, but I spent a few more hours cleaning up the model and finishing the linkages for the inner gimbal. Starting with a servo and pivoting tube from last time, some quick research led me towards a plan to use music wire to connect the two. It will tie their movement together, allowing me to run the servo to actuate the tube. Space and torque are starting to become a concern, and as such, I'm hoping to modify the motor mount to secure it closer to the rotation axis. Outer gimbal coming soon!
 
 ![](https://fabricate.hackclub-assets.com/b35b392a84a93fb12b46508ad574e4955fa69ba944b95fc5a2ae099851d03953/image-gif/InnerGimbalFull.gif)
+
+**Total Time Spent: 2.5 Hours**
+
+## December 20, 2026: Outer Gimbal + Full Gimbal Assembly
+
+Today I worked on putting together the outer gimbal for my thrust vectoring propellor. I extended the inner gimbal up slightly and expanded the diameter of the mounting ring from the rest of the inner gimbal to give me a little more room to fit in the outer servo later on. I wanted to keep the outer gimbal more compact than less, And I still definitely need some iteration on it (looking at the almost floating servo here). Here is what I got so far:
+
+![](/journal-assets/dec-twenty/OuterGimbalCad.jpeg)
+
+Assembling the outer with the inner gimbal was honestly pretty fun, with my experience from last time, setting up the linkage was simple and quick. Now that I know the rough footprint of this mechanism, I shortened down the center mounting tube, leaving me with a relatively nice looking gimbal setup:
+
+![](/journal-assets/dec-twenty/InnerOuterGimbalGif.gif)
+
+There's a lot more work to be done on this project across several areas; I'm excited to keep working at it!
 
 **Total Time Spent: 2.5 Hours**
