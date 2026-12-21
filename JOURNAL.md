@@ -398,14 +398,14 @@ Another shorter log today, but I spent a few more hours cleaning up the model an
 
 ## December 20, 2026: Outer Gimbal + Full Gimbal Assembly
 
-Today I worked on putting together the outer gimbal for my thrust vectoring propellor. I extended the inner gimbal up slightly and expanded the diameter of the mounting ring from the rest of the inner gimbal to give me a little more room to fit in the outer servo later on. I wanted to keep the outer gimbal more compact than less, And I still definitely need some iteration on it (looking at the almost floating servo here). Here is what I got so far:
+Today I worked on putting together the outer gimbal for my thrust-vectoring propeller. I extended the inner gimbal up slightly and expanded the diameter of the mounting ring from the rest of the inner gimbal to give me a little more room to fit in the outer servo later on. I wanted to keep the outer gimbal more compact rather than less, and I still definitely need some iteration on it (looking at the almost floating servo here). Here is what I got so far:
 
-![](/journal-assets/dec-twenty/OuterGimbalCad.jpeg)
+![](https://fabricate.hackclub-assets.com/93655278d1a30045adca661be1e809c607f9ae0539e495064dd8e166d002c5a4/image-jpeg/OuterGimbalCad.jpeg)
 
-Assembling the outer with the inner gimbal was honestly pretty fun, with my experience from last time, setting up the linkage was simple and quick. Now that I know the rough footprint of this mechanism, I shortened down the center mounting tube, leaving me with a relatively nice looking gimbal setup:
+Assembling the outer with the inner gimbal was honestly pretty fun; with my experience from last time, setting up the linkage was simple and quick. Now that I know the rough footprint of this mechanism, I shortened down the center mounting tube, leaving me with a relatively nice-looking gimbal setup:
 
-![](/journal-assets/dec-twenty/InnerOuterGimbalGif.gif)
+![](https://fabricate.hackclub-assets.com/4207f72abe7af577c0ead62d90b042e5cb77755a614976a2552927e9e9cec7a2/image-gif/InnerOuterGimbalGif.gif)
 
-There's a lot more work to be done on this project across several areas; I'm excited to keep working at it!
+There's a lot more work to be done on this project across several areas; I'm excited to keep working on it!
 
 **Total Time Spent: 2.5 Hours**
