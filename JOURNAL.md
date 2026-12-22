@@ -415,22 +415,22 @@ There's a lot more work to be done on this project across several areas; I'm exc
 Today was back to KiCad, where I wired in the three external sensors:
 1. GPS: Needs to be far away from everything else to maintain reliable sensor readings. I plan to elevate it near the top of the drone.
 2. Optical Flow Sensor: Reads x/y movement, so it needs to face the ground and see it without obstruction
-3. ToF Sensor: Same reasoning as the Optical flow sensor, except its used as an additional Z-axis measurement.
+3. ToF Sensor: Same reasoning as the Optical flow sensor, except it's used as an additional Z-axis measurement.
 
-For this, I'm using JST connectors, to allow modularity of the system and a tight fit that wont undo itself from vibration during flight. See the wiring for optical flow and GPS here:
+For this, I'm using JST connectors to allow modularity of the system and a tight fit that won't come undone from vibration during flight. See the wiring for optical flow and GPS here:
 
-![](/journal-assets/dec-twentyone/OpticalFlow-And-GPS.png)
+![](https://fabricate.hackclub-assets.com/e080385b3de6121b26b5facbf1904f8dc304feac3875ecd99bd248ce85f04b89/image-png/OpticalFlow-And-GPS.png)
 
 The GPS is my first sensor to communicate over UART, meaning it gets its own two pins on the MCU. The Optical Flow sensor, on the other hand, communicates on SPI, which made it easy to hook up to the rest of the bus that includes the IMU, BMP, and Magnetometer.
 
 Finally was the ToF sensor:
 
-![](/journal-assets/dec-twentyone/ToF.png)
+![](https://fabricate.hackclub-assets.com/89e40fc3ad66b86e97e53125fdd06b3fc1548204789d989c1ae3b176c8b1d285/image-png/ToF.png)
 
-I decided on an adafruit module that communicates solely over I2C, meaning it earns its own GPIOs as well. 
+I decided on an Adafruit module that communicates solely over I2C, meaning it uses its own GPIOs as well. 
 
 Here's a picture of the full schematic. It's coming close to completion, and I'll be starting PCB routing soon.
 
-![](/journal-assets/dec-twentyone/FullSchem.png)
+![](https://fabricate.hackclub-assets.com/7ca4855f4a808075212f5334018fb7cf3ba9a5fd79a1598cd1ec50192e13d91c/image-png/FullSchem.png)
 
 **Total Time Spent: 1 Hour**
