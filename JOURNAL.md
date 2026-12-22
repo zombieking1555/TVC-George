@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "34 Hours"
+total_time: "35 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -409,3 +409,28 @@ Assembling the outer with the inner gimbal was honestly pretty fun; with my expe
 There's a lot more work to be done on this project across several areas; I'm excited to keep working on it!
 
 **Total Time Spent: 2.5 Hours**
+
+## December 21, 2026: Wiring External Sensors 
+
+Today was back to KiCad, where I wired in the three external sensors:
+1. GPS: Needs to be far away from everything else to maintain reliable sensor readings. I plan to elevate it near the top of the drone.
+2. Optical Flow Sensor: Reads x/y movement, so it needs to face the ground and see it without obstruction
+3. ToF Sensor: Same reasoning as the Optical flow sensor, except its used as an additional Z-axis measurement.
+
+For this, I'm using JST connectors, to allow modularity of the system and a tight fit that wont undo itself from vibration during flight. See the wiring for optical flow and GPS here:
+
+![](/journal-assets/dec-twentyone/OpticalFlow-And-GPS.png)
+
+The GPS is my first sensor to communicate over UART, meaning it gets its own two pins on the MCU. The Optical Flow sensor, on the other hand, communicates on SPI, which made it easy to hook up to the rest of the bus that includes the IMU, BMP, and Magnetometer.
+
+Finally was the ToF sensor:
+
+![](/journal-assets/dec-twentyone/ToF.png)
+
+I decided on an adafruit module that communicates solely over I2C, meaning it earns its own GPIOs as well. 
+
+Here's a picture of the full schematic. It's coming close to completion, and I'll be starting PCB routing soon.
+
+![](/journal-assets/dec-twentyone/FullSchem.png)
+
+**Total Time Spent: 1 Hour**
