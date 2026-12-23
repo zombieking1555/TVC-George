@@ -521,8 +521,18 @@
         "line_style": 0,
         "name": "3.3V",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 1,
+        "priority": 2,
         "schematic_color": "rgb(255, 145, 0)",
+        "tuning_profile": "",
+        "wire_width": 6
+      },
+      {
+        "bus_width": 12,
+        "line_style": 0,
+        "name": "5v",
+        "pcb_color": "rgba(0, 0, 0, 0.000)",
+        "priority": 0,
+        "schematic_color": "rgb(255, 19, 233)",
         "tuning_profile": "",
         "wire_width": 6
       },
@@ -531,7 +541,7 @@
         "line_style": 0,
         "name": "GND",
         "pcb_color": "rgba(0, 0, 0, 0.000)",
-        "priority": 0,
+        "priority": 1,
         "schematic_color": "rgb(21, 36, 255)",
         "tuning_profile": "",
         "wire_width": 6
@@ -558,6 +568,10 @@
       {
         "netclass": "GND",
         "pattern": "GND"
+      },
+      {
+        "netclass": "5v",
+        "pattern": "+5V"
       }
     ]
   },
@@ -702,7 +716,7 @@
         "uuid": "699f258c-726c-4d6a-a5b9-91d229e91435"
       }
     ],
-    "used_designators": "#FLG1-3,#PWR1-71,C1-24,C10_VCAP2,J1-6,L1,R1-13,SW1,U1-5",
+    "used_designators": "#FLG1-3,#PWR1-77,C1-26,C10_VCAP2,J1-8,L1,R1-13,SW1,U1-7",
     "variants": []
   },
   "sheets": [

@@ -4,4 +4,6 @@
 	(lib (name "UJ20-C-H-G-SMT-1-P16-TR") (type "KiCad") (uri "C:/Users/cliff/Downloads/UJ20_C_H_G_SMT_1_P16_TR/UJ20-C-H-G-SMT-1-P16-TR.kicad_sym") (options "") (descr ""))
 	(lib (name "BMP388") (type "KiCad") (uri "C:/Users/cliff/Downloads/BMP388/KiCADv6/2026-12-12_02-49-23.kicad_sym") (options "") (descr ""))
 	(lib (name "MSD-1-A") (type "KiCad") (uri "C:/Users/cliff/Downloads/MSD_1_A/KiCADv6/2026-12-12_23-39-11.kicad_sym") (options "") (descr ""))
+	(lib (name "SNx4AHCT125") (type "KiCad") (uri "C:/Users/cliff/Downloads/SN74AHCT125DGVR/KiCADv6/2026-12-23_02-29-44.kicad_sym") (options "") (descr ""))
+	(lib (name "NCP718BSN500T1G") (type "KiCad") (uri "C:/Users/cliff/Downloads/NCP718BSN500T1G/NCP718BSN500T1G.kicad_sym") (options "") (descr ""))
 )

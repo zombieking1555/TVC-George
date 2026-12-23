@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "35 Hours"
+total_time: "37 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -434,3 +434,23 @@ Here's a picture of the full schematic. It's coming close to completion, and I'l
 ![](https://fabricate.hackclub-assets.com/7ca4855f4a808075212f5334018fb7cf3ba9a5fd79a1598cd1ec50192e13d91c/image-png/FullSchem.png)
 
 **Total Time Spent: 1 Hour**
+
+## December 22, 2026: 5-Volt Circuits
+
+Today, I figured out how to I plan to connect up the servos to both power and signal. The challenging thing here is that our battery runs at around 11.8v, our computer runs on 3.3, and the servos want 8.4. The solution is a UBEC, a standalone power supply, on which I can choose to run 5.2, 6, 7.4, or 8.4 volts. Depending on the torque I end up requiring, this could be good to help me save some current. The current plan is to run wires off of my main battery wire to this secondary power supply.
+
+Then, that just leaves PWM signal out to the servos from our flight computer. What I chose to do may be slightly overkill, however I don't want to play fate and hope the 5-8.4v servo will accept a 3.3v signal. So, I added a [SN74AHCT125DGVR](https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf?HQS=dis-dk-null-digikeymode-dsf-pf-null-wwe&ts=1797933464537&ref_url=https%253A%252F%252Fgns-ic.com%252F) to the schematic to step up my 3.3v logic to 5v logic. Here is what that circuit looks like:
+
+![](/journal-assets/dec-twentytwo/5vSignalConverter.png)
+
+Note also that the 1x1 PWM pins are in this part of the schematic along the bottom.
+
+Of course, this creates a new problem. The signal logic converter needs a 5v source - something I dont have, because the rest of everything runs on 3.3. Thats where a (NCP718 voltage regulator)[https://www.onsemi.com/pdf/datasheet/ncp718-d.pdf] comes in. I branch this from the input voltage, and with very minimal circuitry, it will output a steady 5v signal:
+
+![](/journal-assets/dec-twentytwo/LinearRegulator.png)
+
+With those added, I'm coming close on the end of this schematic. Here is the full progress so far:
+
+![](/journal-assets/dec-twentytwo/FullSchematic.png)
+
+**Total Time Spent: 2 Hours**
