@@ -11,3 +11,6 @@ ESC, Hobbywing Skywalker V2 30A, 11.1, NA, NA, , https://www.amazon.com/HW-HOBBY
 Buck-Converter, MP2338GTL-Z, 4.5-28, NA, NA, https://www.monolithicpower.com/en/documentview/productdocument/index/version/2/document_type/Datasheet/lang/en/sku/MP2338GTL/document_id/9461/, NA
 USB-C, UJ20-C-H-G-SMT-1-P16-TR, 0-48, NA, NA, https://www.sameskydevices.com/product/resource/uj20-c-h-g-smt-1-p16-tr.pdf, NA
 MCU, STM32H743VIT6, 1.62-3.6, Y, Y, https://www.st.com/resource/en/datasheet/stm32h743bi.pdf, https://www.digipart.com/part/STM32H743VIT6?msclkid=e3a25d5a550e1416494f364eb2e75eef&utm_source=bing&utm_medium=cpc&utm_campaign=Tier_Popular&utm_term=STM32H743VIT6&utm_content=Tier_Popular_0
+3.3-5v Logic Converter, SN74AHCT125DGVR, 3.3v, NA, NA, https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf?HQS=dis-dk-null-digikeymode-dsf-pf-null-wwe&ts=1797933464537&ref_url=https%253A%252F%252Fgns-ic.com%252F, NA
+8.4v Servo Power, UBEC-8A 5v-8.4v, 11v, NA, NA, NA, https://www.amazon.com/dp/B0CN3429PF?plpRedirect=mhFallback&ref=clp_hp_h_pc
+LDO 5v Source, NCP718BSN500T1G, 2.4-24v, NA, NA, https://www.onsemi.com/pdf/datasheet/ncp718-d.pdf, NA
