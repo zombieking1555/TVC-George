@@ -437,20 +437,20 @@ Here's a picture of the full schematic. It's coming close to completion, and I'l
 
 ## December 22, 2026: 5-Volt Circuits
 
-Today, I figured out how to I plan to connect up the servos to both power and signal. The challenging thing here is that our battery runs at around 11.8v, our computer runs on 3.3, and the servos want 8.4. The solution is a UBEC, a standalone power supply, on which I can choose to run 5.2, 6, 7.4, or 8.4 volts. Depending on the torque I end up requiring, this could be good to help me save some current. The current plan is to run wires off of my main battery wire to this secondary power supply.
+Today, I figured out how I plan to connect the servos to both power and signal. The challenging thing here is that our battery runs at around 11.8v, our computer runs on 3.3, and the servos want 8.4. The solution is a UBEC, a standalone power supply, on which I can choose to run 5.2, 6, 7.4, or 8.4 volts. Depending on the torque I end up requiring, this could be good to help me save some current. The current plan is to run wires off of my main battery wire to this secondary power supply.
 
-Then, that just leaves PWM signal out to the servos from our flight computer. What I chose to do may be slightly overkill, however I don't want to play fate and hope the 5-8.4v servo will accept a 3.3v signal. So, I added a [SN74AHCT125DGVR](https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf?HQS=dis-dk-null-digikeymode-dsf-pf-null-wwe&ts=1797933464537&ref_url=https%253A%252F%252Fgns-ic.com%252F) to the schematic to step up my 3.3v logic to 5v logic. Here is what that circuit looks like:
+Then, that just leaves the PWM signal out to the servos from our flight computer. What I chose to do may be slightly overkill; however, I don't want to play fate and hope the 5-8.4v servo will accept a 3.3v signal. So, I added a [SN74AHCT125DGVR](https://www.ti.com/lit/ds/symlink/sn74ahct125.pdf?HQS=dis-dk-null-digikeymode-dsf-pf-null-wwe&ts=1797933464537&ref_url=https%253A%252F%252Fgns-ic.com%252F) to the schematic to step up my 3.3v logic to 5v logic. Here is what that circuit looks like:
 
-![](/journal-assets/dec-twentytwo/5vSignalConverter.png)
+![](https://fabricate.hackclub-assets.com/026a45339df30cde0acbf9cd11e90b390d9579074a05484f5f50ad4d7f04c3e1/image-png/5vSignalConverter.png)
 
 Note also that the 1x1 PWM pins are in this part of the schematic along the bottom.
 
-Of course, this creates a new problem. The signal logic converter needs a 5v source - something I dont have, because the rest of everything runs on 3.3. Thats where a (NCP718 voltage regulator)[https://www.onsemi.com/pdf/datasheet/ncp718-d.pdf] comes in. I branch this from the input voltage, and with very minimal circuitry, it will output a steady 5v signal:
+Of course, this creates a new problem. The signal logic converter needs a 5v source - something I dont have, because the rest of everything runs on 3.3. That's where a (NCP718 voltage regulator)[https://www.onsemi.com/pdf/datasheet/ncp718-d.pdf] comes in. I branch this from the input voltage, and with very minimal circuitry, it will output a steady 5v signal:
 
-![](/journal-assets/dec-twentytwo/LinearRegulator.png)
+![](https://fabricate.hackclub-assets.com/82dbbc1ff0bd8073a62569643c8ae0eb46d1c7ce4a1f912eedc680ee4be7ff2c/image-png/LinearRegulator.png)
 
-With those added, I'm coming close on the end of this schematic. Here is the full progress so far:
+With those added, I'm coming close to the end of this schematic. Here is the full progress so far:
 
-![](/journal-assets/dec-twentytwo/FullSchematic.png)
+![](https://fabricate.hackclub-assets.com/1a655b1edaa6daeac2d2304433b8e78a22061bb0e54aa3df1f59444071fefc6e/image-png/FullSchematic.png)
 
 **Total Time Spent: 2 Hours**
