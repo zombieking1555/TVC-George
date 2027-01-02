@@ -3,7 +3,7 @@ title: "George: My Thrust-Vector-Controlled Drone"
 github: "https://github.com/zombieking1555/TVC-George"
 description: "A thrust-vectoring, single-propellor drone, featuring a gimballing propellor used for balance, hover, and flight of the drone."
 created_at: "2026-11-29"
-total_time: "37 Hours"
+total_time: "39 Hours"
 ---
 
 ## December 1, 2026: 2d Simulator!
@@ -452,5 +452,25 @@ Of course, this creates a new problem. The signal logic converter needs a 5v sou
 With those added, I'm coming close to the end of this schematic. Here is the full progress so far:
 
 ![](https://fabricate.hackclub-assets.com/1a655b1edaa6daeac2d2304433b8e78a22061bb0e54aa3df1f59444071fefc6e/image-png/FullSchematic.png)
+
+**Total Time Spent: 2 Hours**
+
+## January 1, 2027: Finishing the Schematic & CAD Updates
+
+Happy New Year! Today, I finished up the schematic, and there was only one piece left: I plan to control my coaxial motor with a [Hobbywing Skywalker V2 30A](https://manuals.plus/asin/B0CCZTGTGV). Since I'm controlling this from the PCB, I'll be using PWM. The ESC accepts a 3.3v signal, so no conversion was needed. Running a resistor to prevent damaging spikes and ground to a 3-pin dupont connector gives us a simple addition for control: 
+
+![](/journal-assets/jan-one/ESCSchem.png)
+
+Wrapping up the schematic, It was time to correct all the errors with the wiring checker build into KiCAD. Most were the same, that being **"pins of power type power output and power output are connected"**. The checker was unhappy that I had connected several VSS pins "together" using ground. Because this is really what I *should* be doing, I went in and changed the VSS pin types from "Power Output" to "Passive".
+
+![](/journal-assets/jan-one/pinEditing.png)
+
+After that, we were passing all the checks. Now I'm really ready to move onto PCB.
+
+Tha last piece of today was in CAD. I realized my coaxial motor has a removable "cage" which elevated the mounting holes past the interior motor. By unscrewing this cage, I plan to mount the motor directly by its central mounting holes, embedding the interior motor inside the 3d-printed tube, in order to move my center of gravity closer to my axis of rotation. Here's what that looks like:
+
+![](/journal-assets/jan-one/ShortMotorCAD.png)
+
+The year is looking bright for George. Looking forward to continuing my work!
 
 **Total Time Spent: 2 Hours**
