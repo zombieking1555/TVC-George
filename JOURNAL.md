@@ -457,19 +457,19 @@ With those added, I'm coming close to the end of this schematic. Here is the ful
 
 ## January 1, 2027: Finishing the Schematic & CAD Updates
 
-Happy New Year! Today, I finished up the schematic, and there was only one piece left: I plan to control my coaxial motor with a [Hobbywing Skywalker V2 30A](https://manuals.plus/asin/B0CCZTGTGV). Since I'm controlling this from the PCB, I'll be using PWM. The ESC accepts a 3.3v signal, so no conversion was needed. Running a resistor to prevent damaging spikes and ground to a 3-pin dupont connector gives us a simple addition for control: 
+Happy New Year! Today, I finished up the schematic, and there was only one piece left: I plan to control my coaxial motor with a [Hobbywing Skywalker V2 30A](https://manuals.plus/asin/B0CCZTGTGV). Since I'm controlling this from the PCB, I'll be using PWM. The ESC accepts a 3.3v signal, so no conversion was needed. Running a resistor to prevent damaging spikes and ground to a 3-pin DuPont connector gives us a simple addition for control: 
 
-![](/journal-assets/jan-one/ESCSchem.png)
+![](https://fabricate.hackclub-assets.com/b26ffdad6448ef8b73f5969a533725464640c2d285b499f03b2a22f8fc578a3e/image-png/ESCSchem.png)
 
-Wrapping up the schematic, It was time to correct all the errors with the wiring checker build into KiCAD. Most were the same, that being **"pins of power type power output and power output are connected"**. The checker was unhappy that I had connected several VSS pins "together" using ground. Because this is really what I *should* be doing, I went in and changed the VSS pin types from "Power Output" to "Passive".
+Wrapping up the schematic, it was time to correct all the errors with the wiring checker built into KiCad. Most were the same, that being **" pins of power type power output and power output are connected"**. The checker was unhappy that I had connected several VSS pins "together" using ground. Because this is really what I *should* be doing, I went in and changed the VSS pin types from "Power Output" to "Passive".
 
-![](/journal-assets/jan-one/pinEditing.png)
+![](https://fabricate.hackclub-assets.com/c00f6a81f2bad8f52b98fd67255c6fea683d02e416c8ce096e9bec650aef7c01/image-png/pinEditing.png)
 
-After that, we were passing all the checks. Now I'm really ready to move onto PCB.
+After that, we were passing all the checks. Now I'm really ready to move on to PCB.
 
-Tha last piece of today was in CAD. I realized my coaxial motor has a removable "cage" which elevated the mounting holes past the interior motor. By unscrewing this cage, I plan to mount the motor directly by its central mounting holes, embedding the interior motor inside the 3d-printed tube, in order to move my center of gravity closer to my axis of rotation. Here's what that looks like:
+The last piece of today was in CAD. I realized my coaxial motor has a removable "cage" which elevated the mounting holes past the interior motor. By unscrewing this cage, I plan to mount the motor directly by its central mounting holes, embedding the interior motor inside the 3d-printed tube, in order to move my center of gravity closer to my axis of rotation. Here's what that looks like:
 
-![](/journal-assets/jan-one/ShortMotorCAD.png)
+![](https://fabricate.hackclub-assets.com/c3f4673eb2213881705d739b60f1346192f030aa1bac3b5fbb6ec1b808254d19/image-png/ShortMotorCAD.png)
 
 The year is looking bright for George. Looking forward to continuing my work!
 
